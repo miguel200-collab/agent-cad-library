@@ -332,6 +332,11 @@ def _has_ring_groove_dims(m: dict[str, Any]) -> bool:
     )
 
 
+def _min_front_dim_lines(measured: dict[str, Any]) -> int:
+    """Minimum front-view dimension lines before rejecting the drawing."""
+    return 3 if _has_ring_groove_dims(measured) else 2
+
+
 def _title_block_lines(
     m: dict[str, Any], notes: list[str], multi_body: bool, scale: float
 ) -> list[str]:
@@ -455,7 +460,7 @@ def render_dimensioned_drawing(
     analysis = analyze_drawing_svg(svg_path)
     if analysis["geometry_paths"] < 1:
         raise RuntimeError("written drawing has no geometry paths in view groups")
-    min_dim_lines = 3 if _has_ring_groove_dims(measured) else 2
+    min_dim_lines = _min_front_dim_lines(measured)
     if not multi_body and analysis["dim_lines"] < min_dim_lines:
         raise RuntimeError("written drawing missing dimension lines on front view")
 

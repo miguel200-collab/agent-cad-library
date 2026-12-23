@@ -254,6 +254,32 @@ async def test_mcp_stdio_finish_line(mcp_env):
                 await session.call_tool("build", {"code": groove_build})
             )["ok"]
 
+            grooved_drawing = art / "groove-drawing.png"
+            gdr = _tool_json(
+                await session.call_tool(
+                    "export",
+                    {
+                        "path": str(grooved_drawing),
+                        "object_name": OBJECT_GROOVE,
+                        "title": "Groove sample",
+                        "drawing_dims": json.dumps(
+                            {"diameter_mm": "99.9", "groove_mm": "7x7"}
+                        ),
+                    },
+                )
+            )
+            g_analysis = gdr["svg_analysis"]
+            assert g_analysis["geometry_paths"] >= 3
+            assert g_analysis["dim_lines"] >= 4
+            assert g_analysis["dim_arrows"] >= g_analysis["dim_lines"]
+            assert gdr["svg_contains_diameter"] is True
+            g_svg_path = Path(gdr["written"][0])
+            g_svg = g_svg_path.read_text(encoding="utf-8")
+            assert "99.9" not in g_svg and "7x7" not in g_svg
+            validate_drawing_layout(
+                g_svg_path, groove_from_top_mm=5.0, measured=gdr["measured"]
+            )
+
             steps = json.dumps(
                 [
                     {"label": "+0.1%", "percent": 0.1},
