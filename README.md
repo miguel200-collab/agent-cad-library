@@ -18,7 +18,9 @@ You do **not** need GitHub Actions or your own Git remote to run the MCP server.
 
 ### Install
 
-From PyPI's source repo:
+Requires **Python 3.11–3.14** (`requires-python = ">=3.11,<3.15"` in `pyproject.toml`).
+
+Install from GitHub:
 
 ```bash
 pip install "git+https://github.com/miguel200-collab/agent-cad-library"
@@ -38,7 +40,7 @@ This repository uses **uv** for development (`uv sync --group dev` installs the 
 
 The console entry point is **`agent-cad-library`** (`[project.scripts]` in `pyproject.toml`). It speaks **stdio** MCP.
 
-Example **Cursor / Claude Desktop**–style `mcpServers` fragment (use absolute paths on your machine):
+Example **Cursor / Claude Desktop**–style `mcpServers` entry (use absolute paths on your machine):
 
 ```json
 {
@@ -52,17 +54,32 @@ Example **Cursor / Claude Desktop**–style `mcpServers` fragment (use absolute 
         "/path/to/your/project",
         "--export-dir",
         "/path/to/cad-exports"
-      ]
+      ],
+      "cwd": "/path/to/your/project"
     }
   }
 }
 ```
 
-From a clone without a global install, run via uv in the repo root instead:
+From a clone without a global install, use **uv** at the repo root:
 
 ```json
-"command": "uv",
-"args": ["run", "agent-cad-library", "--library", "./models", "--repo-root", "."]
+{
+  "mcpServers": {
+    "agent-cad-library": {
+      "command": "uv",
+      "args": [
+        "run",
+        "agent-cad-library",
+        "--library",
+        "./models",
+        "--repo-root",
+        "."
+      ],
+      "cwd": "/path/to/agent-cad-library"
+    }
+  }
+}
 ```
 
 Useful environment variables (same defaults as the CLI): `AGENT_CAD_LIBRARY`, `AGENT_CAD_REPO`, `AGENT_CAD_EXPORT_DIR`, `AGENT_CAD_EXEC_TIMEOUT`.
@@ -71,10 +88,9 @@ Useful environment variables (same defaults as the CLI): `AGENT_CAD_LIBRARY`, `A
 
 There is **no fixed default output directory**. The MCP `export` tool writes to the `path` you pass (`.step`, `.stl`, `.3mf`, `.png`, etc.).
 
-- **Relative paths** are allowed only under the server's allowed write roots: the process working directory, the system temp directory, and `/tmp`. If you set **`--export-dir`** or **`AGENT_CAD_EXPORT_DIR`**, that directory is added as an allowed root for relative exports.
-- **Absolute paths** are written to the resolved location (B-rep exports pin the parent directory for the worker sandbox).
-
-Point `--export-dir` / `AGENT_CAD_EXPORT_DIR` at a folder you control (for example `~/cad-out`) so agents can use simple filenames like `part.step`.
+- **Relative paths** (for example `part.step`) are resolved against the **server process working directory** (`os.getcwd()`), then checked against allowed write roots (`build123d_mcp.tools._paths`). Put exports where you want them by setting **`cwd`** in the MCP client config for the server, or by starting the server from your parts folder.
+- **`--export-dir`** / **`AGENT_CAD_EXPORT_DIR`** does **not** change where relative paths land. It adds an allowed write root so **absolute** paths under that directory are permitted (B-rep exports temporarily pin the parent directory in the worker sandbox). To write into your export folder, pass an absolute path such as `/path/to/cad-exports/part.step`.
+- Allowed write roots also include the system temp directory and `/tmp`.
 
 ### Run tests locally
 
