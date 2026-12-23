@@ -1,9 +1,11 @@
 name: CI
 
+# Private-repo Actions billing can block jobs before checkout (no runner allocated).
+# PRs rely on local `uv run pytest` / `ruff` until the repo is public or billing is restored.
+# Re-enable `pull_request:` when Actions can run (see PR #1 discussion).
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
