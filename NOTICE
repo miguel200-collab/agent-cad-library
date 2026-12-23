@@ -1,0 +1,15 @@
+agent-cad-library
+
+This product includes software developed from:
+
+1. build123d-mcp (Apache-2.0)
+   Repository: https://github.com/pzfreo/build123d-mcp
+   Vendored commit: 76ff47e1a9d7c72fb8bec49263625870284a2730
+   Location: src/build123d_mcp/
+   Modified: session rollback on exceptions; packaged as dependency of agent-cad-library MCP.
+
+2. Ideas and partial patterns for engineering drawings (MIT)
+   Repository: https://github.com/earthtojake/text-to-cad
+   No source files copied; dimensioned multi-view layout informed agent_cad_library/drawing.py.
+
+See LICENSE for Apache-2.0 text from the upstream project.

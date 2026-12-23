@@ -1,0 +1,33 @@
+# M10 finger nut (mesh kernel, millimeters, print frame with the crown on +Z)
+
+kernel = "mesh" # Build kernel: manifold3d mesh
+
+outer_radius = 10.498 # Outer radius at the lobe tips
+height = 7.0 # Overall nut height
+
+lobe_count = 8 # Number of finger lobes around the grip
+scallop_radius = 2.6 # Radius of each circular finger scallop cut between lobes
+scallop_center_radius = 11.4 # Distance from the nut axis to each scallop-cut center
+scallop_phase_deg = 22.5 # Angle of the first scallop; 22.5 deg puts valleys between the axes
+
+bottom_chamfer = 0.6 # Chamfer height on the bed face
+top_chamfer = 0.6 # Chamfer height on the crown face
+
+bore_clearance_radius = 5.35 # Outer root radius of the internal thread groove
+thread_root_radius = 4.40 # Inner crest radius of the M10 thread
+thread_pitch = 1.5 # M10 thread pitch
+thread_z0 = 1.20 # Z where the helical thread starts
+thread_z1 = 5.80 # Z where the helical thread ends
+thread_lefthand = 0 # 0 = right-hand thread, 1 = left-hand thread
+
+lead_in_radius = 6.20 # Mouth radius of the thread lead-in chamfer at each end face
+lead_in_end_radius = 5.20 # Bore radius where each lead-in chamfer meets the thread
+lead_in_depth = 1.00 # Axial depth of each lead-in chamfer
+
+crown_slot_inner_radius = 7.05 # Inner radius of each crown finger slot
+crown_slot_outer_radius = 7.95 # Outer radius of each crown finger slot
+crown_slot_span_deg = 86.0 # Angular width of each crown finger slot
+crown_slot_depth = 0.50 # Depth of the crown slots down from the top face
+crown_slot_count = 2 # Number of crown finger slots
+crown_slot_phase_deg = 83.0 # Angle of the first crown slot center
+revolve_segments = 128 # Facet count of the nut body, bore, and chamfers
