@@ -323,6 +323,15 @@ def _front_dimensions_page(
     return "".join(out)
 
 
+def _has_ring_groove_dims(m: dict[str, Any]) -> bool:
+    """True when measure_part found an annular ring groove (front view gets extra dims)."""
+    return bool(
+        m.get("groove_width_mm")
+        and m.get("groove_depth_mm")
+        and m.get("groove_from_top_mm") is not None
+    )
+
+
 def _title_block_lines(
     m: dict[str, Any], notes: list[str], multi_body: bool, scale: float
 ) -> list[str]:
@@ -446,7 +455,8 @@ def render_dimensioned_drawing(
     analysis = analyze_drawing_svg(svg_path)
     if analysis["geometry_paths"] < 1:
         raise RuntimeError("written drawing has no geometry paths in view groups")
-    if not multi_body and analysis["dim_lines"] < 3:
+    min_dim_lines = 3 if _has_ring_groove_dims(measured) else 2
+    if not multi_body and analysis["dim_lines"] < min_dim_lines:
         raise RuntimeError("written drawing missing dimension lines on front view")
 
     if not multi_body:

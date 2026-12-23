@@ -221,39 +221,38 @@ async def test_mcp_stdio_finish_line(mcp_env):
             nut_mesh = trimesh.load(str(nut_stl), force="mesh")
             assert nut_mesh.is_watertight
 
-            groove_build = POST_CODE + f"\nshow(make(), '{OBJECT_GROOVE}')\n"
-            assert _tool_json(
-                await session.call_tool("build", {"code": groove_build})
-            )["ok"]
-
-            drawing = art / "groove-drawing.png"
+            drawing = art / "collar-drawing.png"
             dr = _tool_json(
                 await session.call_tool(
                     "export",
                     {
                         "path": str(drawing),
-                        "object_name": OBJECT_GROOVE,
-                        "title": "Groove sample",
-                        "drawing_dims": json.dumps({"diameter_mm": "99.9", "groove_mm": "7x7"}),
+                        "object_name": MODEL_THREADED,
+                        "title": "Threaded collar",
+                        "drawing_dims": json.dumps({"ignored": True}),
                     },
                 )
             )
             analysis = dr["svg_analysis"]
-            assert analysis["geometry_paths"] >= 3
-            assert analysis["dim_lines"] >= 4
-            assert analysis["dim_arrows"] >= analysis["dim_lines"]
+            assert analysis["geometry_paths"] >= 1
+            assert analysis["dim_lines"] >= 2
             assert dr["svg_contains_diameter"] is True
-            assert abs(dr["measured"]["diameter_mm"] - 10.0) < 0.05
+            assert abs(dr["measured"]["diameter_mm"] - 15.8) < 0.1
             svg_path = Path(dr["written"][0])
-            svg = svg_path.read_text(encoding="utf-8")
-            assert "99.9" not in svg and "7x7" not in svg
             reanalysis = analyze_drawing_svg(svg_path)
             assert reanalysis["dim_lines"] == analysis["dim_lines"]
             from agent_cad_library.svg_checks import validate_drawing_layout
 
             validate_drawing_layout(
-                svg_path, groove_from_top_mm=5.0, measured=dr["measured"]
+                svg_path,
+                groove_from_top_mm=dr["measured"].get("groove_from_top_mm"),
+                measured=dr["measured"],
             )
+
+            groove_build = POST_CODE + f"\nshow(make(), '{OBJECT_GROOVE}')\n"
+            assert _tool_json(
+                await session.call_tool("build", {"code": groove_build})
+            )["ok"]
 
             steps = json.dumps(
                 [

@@ -15,6 +15,9 @@ but ctypes, C extensions, and build123d internals are not further restricted.
 The goal is to raise the bar against realistic prompt-injection payloads.
 """
 
+# SPDX-License-Identifier: Apache-2.0
+# Modified from build123d-mcp (pzfreo/build123d-mcp): sandboxed io import and AST/runtime blocks — see NOTICE.
+
 import ast
 import importlib.util
 import types

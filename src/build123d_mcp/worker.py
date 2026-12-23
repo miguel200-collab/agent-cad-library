@@ -19,6 +19,9 @@ above: the Session and OCC run inside the server process, with no crash
 containment and no operation timeouts.
 """
 
+# SPDX-License-Identifier: Apache-2.0
+# Modified from build123d-mcp (pzfreo/build123d-mcp): agent_cad_library worker hooks at startup — see NOTICE.
+
 import functools
 import inspect
 import json

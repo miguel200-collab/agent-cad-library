@@ -6,7 +6,10 @@ This product includes software developed from:
    Repository: https://github.com/pzfreo/build123d-mcp
    Vendored commit: 76ff47e1a9d7c72fb8bec49263625870284a2730
    Location: src/build123d_mcp/
-   Modified: session rollback on exceptions; packaged as dependency of agent-cad-library MCP.
+   Modified files (see SPDX headers in each):
+     - session.py — rollback session namespace on execute failures
+     - worker.py — call agent_cad_library.worker_hooks.activate_in_worker after session init
+     - security.py — sandbox `io` imports (strip open/FileIO); AST blocks on io.open/io.FileIO calls
 
 2. Ideas and partial patterns for engineering drawings (MIT)
    Repository: https://github.com/earthtojake/text-to-cad
