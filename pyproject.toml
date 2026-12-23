@@ -1,0 +1,78 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-cad-library"
+version = "0.1.0"
+description = "Headless MCP CAD server with a reloadable build123d model library"
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+license = { file = "LICENSE" }
+authors = [{ name = "agent-cad-library", email = "41898282+miguel200-collab@users.noreply.github.com" }]
+keywords = ["mcp", "build123d", "cad", "3d", "ai", "agent"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Apache Software License",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "mcp>=2,<3",
+    "build123d>=0.10,<0.14",
+    "vtk>=9.3",
+    "resvg-py",
+    "defusedxml>=0.7.1",
+    "pillow",
+    "reportlab",
+    "specify-core>=0.1.16,<0.2",
+    "scipy",
+    "manifold3d>=4.0.0",
+    "trimesh>=5.2.5",
+    "numpy>=2.4.6",
+    "shapely>=2.2.0",
+    "scikit-image>=0.26.0",
+    "rtree>=1.4.1",
+    "lxml>=6.2.1",
+]
+
+[tool.uv]
+constraint-dependencies = ["cadquery-ocp-novtk!=7.9.3.1.1"]
+
+[project.urls]
+Homepage = "https://github.com/miguel200-collab/agent-cad-library"
+Repository = "https://github.com/miguel200-collab/agent-cad-library"
+
+[project.scripts]
+agent-cad-library = "agent_cad_library.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_cad_library", "src/build123d_mcp"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-timeout",
+    "pytest-asyncio",
+    "psutil",
+    "ruff",
+    "tiktoken",
+    "trimesh",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["tests"]
+timeout = 300
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["src/build123d_mcp"]
+
+[tool.ruff.lint]
+select = ["F", "I", "UP", "C4"]
+
+[tool.ruff.lint.per-file-ignores]
+"models/*/build.py" = ["F821"]

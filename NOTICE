@@ -1,0 +1,18 @@
+agent-cad-library
+
+This product includes software developed from:
+
+1. build123d-mcp (Apache-2.0)
+   Repository: https://github.com/pzfreo/build123d-mcp
+   Vendored commit: 76ff47e1a9d7c72fb8bec49263625870284a2730
+   Location: src/build123d_mcp/
+   Modified files (see SPDX headers in each):
+     - session.py — rollback session namespace on execute failures
+     - worker.py — call agent_cad_library.worker_hooks.activate_in_worker after session init
+     - security.py — sandbox `io` imports (strip open/FileIO); AST blocks on io.open/io.FileIO calls
+
+2. Ideas and partial patterns for engineering drawings (MIT)
+   Repository: https://github.com/earthtojake/text-to-cad
+   No source files copied; dimensioned multi-view layout informed agent_cad_library/drawing.py.
+
+See LICENSE for Apache-2.0 text from the upstream project.
