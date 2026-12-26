@@ -6,9 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import trimesh
 
-from agent_cad_library.point_change.change_request import normalize_change_request, validate_change_request
+from agent_cad_library.point_change.change_request import (
+    normalize_change_request,
+    validate_change_request,
+)
 from agent_cad_library.point_change.checks import report_compact, run_checks, write_report_json
 from agent_cad_library.point_change.mesh_io import (
     align_to_bed,
@@ -54,19 +56,28 @@ def apply_change(
     vb, fb = mesh_to_canonical(before)
     va, fa = mesh_to_canonical(after)
     rigid = None
-    rigid_sel: SelectionSpec | None = None
+    exclude_mask = None
+    rigid_parts: list[dict] = []
+
+    from agent_cad_library.point_change.selection import triangle_mask
+
     for reg in op_meta.get("rigid_regions", []):
         rsel = SelectionSpec.from_dict(reg.get("selection"))
-        rigid_sel = rsel
         T = np.array(reg["transform_4x4"], dtype=np.float64)
-        rigid = prove_rigid_region(vb, fb, va, fa, rsel, T)
+        rigid_parts.append(prove_rigid_region(vb, fb, va, fa, rsel, T))
+        inside = triangle_mask(vb, fb, rsel, mode="inside")
+        exclude_mask = inside if exclude_mask is None else (exclude_mask | inside)
+
+    if rigid_parts:
+        rigid = {
+            "passed": all(p.get("passed") for p in rigid_parts),
+            "regions": rigid_parts,
+        }
 
     if op_meta.get("in_place"):
         unchanged = prove_unchanged_byte_identity(vb, fb, va, fa, sel)
     else:
-        unchanged = prove_unchanged_strict(
-            vb, fb, va, fa, sel, exclude_rigid_from=rigid_sel
-        )
+        unchanged = prove_unchanged_strict(vb, fb, va, fa, sel, exclude_faces=exclude_mask)
 
     report = run_checks(before, after, sel, unchanged=unchanged, rigid=rigid)
     report["op"] = change["op"]

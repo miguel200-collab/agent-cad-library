@@ -8,16 +8,20 @@ import numpy as np
 import trimesh
 from shapely.geometry import Polygon
 
-from agent_cad_library.point_change.manifold_util import from_manifold, keep_largest_body, to_manifold
+from agent_cad_library.point_change.manifold_util import (
+    from_manifold,
+    keep_largest_body,
+    to_manifold,
+)
 from agent_cad_library.point_change.recipes.adaptive_opener import add_rings_to_opener
 from agent_cad_library.point_change.recipes.adaptive_opener_geom import (
-    CX,
     CAP_C,
+    CX,
+    curve_normals,
     design_thick_2d,
     get_thick_profiles,
     loft_rings,
     main_poly,
-    mirror_geom,
     paths,
     rings_stage_mesh,
     section_xy,
@@ -25,7 +29,6 @@ from agent_cad_library.point_change.recipes.adaptive_opener_geom import (
     to_design_frame,
     to_print_frame,
 )
-from agent_cad_library.point_change.recipes.adaptive_opener_geom import curve_normals
 
 
 def _prepare_fill(v2: trimesh.Trimesh, p, result: Polygon) -> dict[str, Any]:
@@ -33,17 +36,17 @@ def _prepare_fill(v2: trimesh.Trimesh, p, result: Polygon) -> dict[str, Any]:
     result = Polygon(result.exterior)
     outer, inner = paths(result)
     zs, prof = get_thick_profiles(v2)
-    return dict(
-        v2=v2,
-        p=p,
-        result=result,
-        zs=zs,
-        prof=prof,
-        outer=outer,
-        inner=inner,
-        no=curve_normals(outer, result),
-        ni=curve_normals(inner, result),
-    )
+    return {
+        "v2": v2,
+        "p": p,
+        "result": result,
+        "zs": zs,
+        "prof": prof,
+        "outer": outer,
+        "inner": inner,
+        "no": curve_normals(outer, result),
+        "ni": curve_normals(inner, result),
+    }
 
 
 def _desired(d: dict[str, Any], z: float) -> list[np.ndarray]:

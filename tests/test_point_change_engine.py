@@ -1,23 +1,23 @@
-"""Poteto point-and-change engine tests on generated meshes."""
+"""Point-change engine tests on generated meshes."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import numpy as np
 import pytest
-import trimesh
+from fixtures.mesh_generators import bottle_opener_like, ring_opener_like, shoehorn_like
 
 from agent_cad_library.point_change.apply import apply_change
 from agent_cad_library.point_change.change_request import validate_change_request
-from agent_cad_library.point_change.selection import PartCardSelectionError, SelectionSpec
-from agent_cad_library.point_change.mesh_io import load_mesh, write_stl_deterministic
-from agent_cad_library.point_change.mesh_io import mesh_to_canonical
+from agent_cad_library.point_change.mesh_io import (
+    load_mesh,
+    mesh_to_canonical,
+)
 from agent_cad_library.point_change.ops.registry import OP_REGISTRY, run_op
+from agent_cad_library.point_change.selection import PartCardSelectionError, SelectionSpec
 from agent_cad_library.point_change.unchanged import prove_unchanged_strict
 from agent_cad_library.point_change.variants import VariantStore
-from fixtures.mesh_generators import bottle_opener_like, ring_opener_like, shoehorn_like
 
 pytestmark = pytest.mark.timeout(120)
 

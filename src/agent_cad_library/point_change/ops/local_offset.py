@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import trimesh
 
-from agent_cad_library.point_change.manifold_util import repair_trimesh, to_manifold, from_manifold
+from agent_cad_library.point_change.manifold_util import from_manifold, repair_trimesh, to_manifold
 from agent_cad_library.point_change.selection import SelectionSpec, triangle_mask
 
 

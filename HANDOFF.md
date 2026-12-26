@@ -34,7 +34,7 @@ uv run agent-cad-library --library ./models [--repo-root .] [--export-dir /tmp/c
 
 Default mode spawns a **worker subprocess** for build123d execution; pass `--in-process` only for debugging.
 
-## Poteto (point-and-change mesh engine)
+## Point-change mesh engine
 
 Step 1 of the mesh edit layer lives under `src/agent_cad_library/point_change/`. Change requests use `schemas/change_request.v1.json`. Apply with:
 

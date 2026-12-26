@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import io
-import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo

@@ -11,7 +11,7 @@ import trimesh
 from agent_cad_library.point_change.mesh_canonical import mesh_content_hash
 from agent_cad_library.point_change.mesh_io import mesh_to_canonical
 from agent_cad_library.point_change.selection import SelectionSpec
-from agent_cad_library.point_change.unchanged import prove_rigid_region, prove_unchanged_strict
+from agent_cad_library.point_change.unchanged import prove_unchanged_strict
 
 # PLA-like defaults for gram estimate (documented in report).
 DEFAULT_DENSITY_G_CM3 = 1.24
@@ -23,7 +23,7 @@ def _min_wall_thickness_mm(tm: trimesh.Trimesh, *, samples: int = 4000, seed: in
     """Ray-cast inward from surface samples; resolution ~ bbox/100."""
     if not tm.is_watertight:
         return {"value_mm": None, "method": "skipped_not_watertight"}
-    rng = np.random.default_rng(seed)
+    np.random.default_rng(seed)
     pts, face_idx = trimesh.sample.sample_surface(tm, samples, seed=seed)
     normals = tm.face_normals[face_idx]
     extents = tm.extents
@@ -132,7 +132,7 @@ def run_checks(
         and report["single_body"]
         and report["winding_consistent"]
         and unchanged.get("passed", False)
-        and (rigid is None or rigid.get("passed", True))
+        and (rigid is None or bool(rigid.get("passed", True)))
     )
     return report
 

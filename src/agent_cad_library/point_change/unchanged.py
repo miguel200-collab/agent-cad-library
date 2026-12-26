@@ -45,7 +45,9 @@ def prove_unchanged_byte_identity(
     sel: SelectionSpec,
 ) -> dict[str, Any]:
     """Triangles with all vertices outside selection band must match float32 bytes by sorted-vertex key."""
-    from agent_cad_library.point_change.mesh_canonical import float32_bytes_equal, max_vertex_deviation
+    from agent_cad_library.point_change.mesh_canonical import (
+        float32_bytes_equal,
+    )
 
     strict = triangle_mask(verts_before, faces_before, sel, mode="outside_strict")
     idx = np.where(strict)[0]
@@ -89,17 +91,14 @@ def prove_unchanged_strict(
     faces_after: np.ndarray,
     sel: SelectionSpec,
     *,
-    exclude_rigid_from: SelectionSpec | None = None,
+    exclude_faces: np.ndarray | None = None,
     atol_mm: float = 1e-5,
 ) -> dict[str, Any]:
     """Sample strict-outside surface on before; closest point on after must match within atol."""
     import trimesh
 
-    exclude = None
-    if exclude_rigid_from is not None:
-        exclude = triangle_mask(verts_before, faces_before, exclude_rigid_from, mode="inside")
     pts = _sample_outside_points(
-        verts_before, faces_before, sel, exclude_faces=exclude, samples_per_face=2, seed=0
+        verts_before, faces_before, sel, exclude_faces=exclude_faces, samples_per_face=2, seed=0
     )
     if len(pts) == 0:
         return {"passed": True, "samples": 0, "method": "surface_sample"}

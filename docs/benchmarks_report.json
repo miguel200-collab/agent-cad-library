@@ -1,0 +1,33 @@
+{
+  "op_wall_times": [
+    {
+      "triangles": 20480,
+      "op": "fillet_region",
+      "wall_s": 0.702
+    },
+    {
+      "triangles": 81920,
+      "op": "fillet_region",
+      "wall_s": 2.657
+    }
+  ],
+  "floor_primitives": {
+    "stl_pack": {
+      "wall_s": 0.2237
+    },
+    "3mf_write": {
+      "wall_s": 0.0809
+    },
+    "sha256_verts": {
+      "wall_s": 0.0
+    },
+    "manifold_union": {
+      "wall_s": 0.0
+    }
+  },
+  "profiles": {
+    "fillet_20480": "         521417 function calls (521405 primitive calls) in 0.702 seconds\n\n   Ordered by: cumulative time\n   List reduced from 158 to 15 due to restriction <15>\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n        1    0.000    0.000    0.701    0.701 /agent/repos/agent-cad-library/scripts/run_point_change_benchmarks.py:92(run_fillet)\n        1    0.004    0.004    0.701    0.701 /agent/repos/agent-cad-library/src/agent_cad_library/point_change/ops/registry.py:30(run_op)\n        1    0.275    0.275    0.697    0.697 /agent/repos/agent-cad-library/src/agent_cad_library/point_change/ops/fillet_region.py:13(op_fillet_region)\n    11361    0.009    0.000    0.194    0.000 {method 'mean' of 'numpy.ndarray' objects}\n    11361    0.064    0.000    0.185    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/numpy/_core/_methods.py:115(_mean)\n    56807    0.048    0.000    0.128    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/caching.py:184(__array_wrap__)\n    31855    0.059    0.000    0.088    0.000 {method 'reduce' of 'numpy.ufunc' objects}\n    56807    0.039    0.000    0.080    0.000 {function TrackedArray.__array_wrap__ at 0x7f0c97eb9940}\n    79536    0.057    0.000    0.068    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/caching.py:173(__array_finalize__)\n        1    0.000    0.000    0.034    0.034 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/repair.py:159(fix_normals)\n     10/3    0.000    0.000    0.034    0.011 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/caching.py:116(get_cached)\n    20480    0.010    0.000    0.034    0.000 {method 'any' of 'numpy.ndarray' objects}\n    11360    0.024    0.000    0.032    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/caching.py:316(__setitem__)\n    11361    0.022    0.000    0.027    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/numpy/_core/_methods.py:73(_count_reduce_items)\n    20480    0.006    0.000    0.024    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/numpy/_core/_methods.py:55(_any)\n\n\n",
+    "fillet_81920": "         2013137 function calls (2013125 primitive calls) in 2.657 seconds\n\n   Ordered by: cumulative time\n   List reduced from 158 to 15 due to restriction <15>\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n        1    0.000    0.000    2.657    2.657 /agent/repos/agent-cad-library/scripts/run_point_change_benchmarks.py:92(run_fillet)\n        1    0.022    0.022    2.657    2.657 /agent/repos/agent-cad-library/src/agent_cad_library/point_change/ops/registry.py:30(run_op)\n        1    1.038    1.038    2.635    2.635 /agent/repos/agent-cad-library/src/agent_cad_library/point_change/ops/fillet_region.py:13(op_fillet_region)\n    43449    0.038    0.000    0.726    0.000 {method 'mean' of 'numpy.ndarray' objects}\n    43449    0.239    0.000    0.688    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/numpy/_core/_methods.py:115(_mean)\n   217247    0.181    0.000    0.463    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/caching.py:184(__array_wrap__)\n   125383    0.231    0.000    0.340    0.000 {method 'reduce' of 'numpy.ufunc' objects}\n   217247    0.146    0.000    0.282    0.000 {function TrackedArray.__array_wrap__ at 0x7f0c97eb9940}\n   304152    0.195    0.000    0.237    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/caching.py:173(__array_finalize__)\n    81920    0.042    0.000    0.146    0.000 {method 'any' of 'numpy.ndarray' objects}\n        1    0.000    0.000    0.135    0.135 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/repair.py:159(fix_normals)\n     10/3    0.000    0.000    0.134    0.045 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/caching.py:116(get_cached)\n    43448    0.088    0.000    0.120    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/trimesh/caching.py:316(__setitem__)\n    81920    0.027    0.000    0.104    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/numpy/_core/_methods.py:55(_any)\n    43449    0.080    0.000    0.101    0.000 /agent/repos/agent-cad-library/.venv/lib/python3.12/site-packages/numpy/_core/_methods.py:73(_count_reduce_items)\n\n\n"
+  },
+  "note": "See docs/benchmarks.md for ceiling analysis"
+}

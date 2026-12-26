@@ -13,6 +13,26 @@ Models declare `kernel = "brep"` (default) or `kernel = "mesh"` in `params.toml`
   - Grid memory guard: default `150_000_000` voxels (`AGENT_CAD_MAX_GRID_VOXELS` override).
 - **hybrid**: build exact features in `build123d`, call `from_brep(shape, tolerance=0.02)`, then union/subtract with `manifold3d`/`MeshPart`.
 
+## Point-change mesh edits (STL/3MF)
+
+For **imported or generated meshes**, prefer the `point_change` layer over one-off scripts.
+
+```python
+from agent_cad_library.point_change import apply_change
+
+apply_change("part.stl", {
+    "schema_version": 1,
+    "op": "cut_slab",
+    "params": {"keep_below_z": 8, "keep_above_z": 19, "shift_mm": 12},
+    "selection": {"z_range": {"z_min": 8, "z_max": 19}, "transition_band_mm": 1.0},
+}, "/tmp/out")
+# writes /tmp/out/out.stl, out.3mf, report.json, preview.png
+```
+
+CLI: `uv run point-change apply part.stl request.json -o /tmp/out`
+
+Ops: `cut_slab`, `local_offset`, `blend_smooth`, `add_ring`, `fillet_region`, `mirror`. Schema: `schemas/change_request.v1.json`.
+
 ## Flow
 
 1. **list** — discover saved parts, `kernel`, and param keys.

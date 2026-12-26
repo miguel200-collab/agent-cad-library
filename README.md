@@ -12,6 +12,18 @@ uv run pytest
 
 See **SKILL.md** for the agent workflow and **HANDOFF.md** for integration details.
 
+### Point-change mesh edits
+
+Local selection-based edits on STL/3MF with automatic checks, variant history, and Bambu-ready 3MF export:
+
+```bash
+uv run point-change apply model.stl change.json -o /tmp/out
+uv run pytest tests/ -q
+uv run python scripts/run_point_change_benchmarks.py --quick
+```
+
+Private acceptance meshes stay outside the repo; CI uses generated fixtures under `tests/fixtures/generated/`.
+
 ## Use it locally
 
 You do **not** need GitHub Actions or your own Git remote to run the MCP server. A git repo (private is fine) is optional and only matters if you use `save()` to version custom models under `models/`.

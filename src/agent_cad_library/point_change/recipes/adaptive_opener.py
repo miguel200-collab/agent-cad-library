@@ -42,7 +42,6 @@ def edge_profile(mesh: trimesh.Trimesh) -> tuple[np.ndarray, np.ndarray]:
 
 
 def ring_design(*, inner_w: float = 24.0, inner_l: float = 28.0, wall: float = 5.5) -> dict:
-    from shapely import affinity
 
     u = np.array([-K, -1.0])
     u /= np.linalg.norm(u)
@@ -73,7 +72,7 @@ def ring_design(*, inner_w: float = 24.0, inner_l: float = 28.0, wall: float = 5
     r_f = 6.0
     closed = combined.buffer(r_f, resolution=32).buffer(-r_f, resolution=32)
     combined = unary_union([combined, closed])
-    return dict(left_outer=combined, left_inner=inner)
+    return {"left_outer": combined, "left_inner": inner}
 
 
 def _resample(poly: Polygon, n: int = 900) -> np.ndarray:
@@ -149,9 +148,6 @@ def add_rings_to_opener(mesh: trimesh.Trimesh, params: dict) -> trimesh.Trimesh:
     if len(comps) > 1 and any(abs(c.volume) > 1e-3 for c in comps[1:]):
         raise RuntimeError("multiple bodies after rings")
     out = comps[0]
-    out.apply_translation(-out.bounds[0])
+    if params.get("bed_align", True):
+        out.apply_translation(-out.bounds[0])
     return out
-
-
-from agent_cad_library.point_change.recipes.adaptive_loop import add_loop_arms_to_opener  # noqa: E402,F401
-from agent_cad_library.point_change.recipes.adaptive_thick import add_thick_arms_to_opener  # noqa: E402,F401

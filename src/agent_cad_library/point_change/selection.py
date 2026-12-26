@@ -110,7 +110,6 @@ def triangle_mask(
     mode: Literal["inside", "outside", "outside_strict"] = "inside",
 ) -> np.ndarray:
     """Boolean mask over faces. outside_strict excludes transition band from inside."""
-    import trimesh
 
     cent = triangle_centroids(vertices, faces)
     inside = np.zeros(len(faces), dtype=bool)

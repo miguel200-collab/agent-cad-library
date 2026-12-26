@@ -25,8 +25,23 @@ def op_blend_smooth(
 ) -> tuple[trimesh.Trimesh, dict[str, Any]]:
     recipe = params.get("recipe")
     if recipe in ("shoehorn_v3c", "shoehorn_neck_blend"):
+        z0 = float(params.get("z0", -49.0))
+        z1 = float(params.get("z1", -84.5))
+        if z0 > z1:
+            z0, z1 = z1, z0
         out = blend_shoehorn_neck(mesh, params)
-        return out, {"recipe": recipe, "z0": params.get("z0"), "z1": params.get("z1")}
+        eye = np.eye(4).tolist()
+        z_hi = float(mesh.bounds[1, 2])
+        z_lo = float(mesh.bounds[0, 2])
+        return out, {
+            "recipe": recipe,
+            "z0": z0,
+            "z1": z1,
+            "rigid_regions": [
+                {"selection": {"z_range": {"z_min": z0 + 0.5, "z_max": z_hi + 1}}, "transform_4x4": eye},
+                {"selection": {"z_range": {"z_min": z_lo - 1, "z_max": z1 - 0.5}}, "transform_4x4": eye},
+            ],
+        }
 
     z0 = float(params.get("z_min", params.get("z0", sel.z_range[0] if sel.z_range else mesh.bounds[0, 2])))
     z1 = float(params.get("z_max", params.get("z1", sel.z_range[1] if sel.z_range else mesh.bounds[1, 2])))

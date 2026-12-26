@@ -1,0 +1,92 @@
+{
+  "watertight": true,
+  "winding_consistent": true,
+  "single_body": true,
+  "body_count": 1,
+  "manifold_edges": true,
+  "min_wall": {
+    "value_mm": 6.0,
+    "method": "inward_ray_pair",
+    "resolution_mm": 1.0,
+    "samples": 4000
+  },
+  "overhang": {
+    "angle_deg": 45.0,
+    "bed_contact_z_max_mm": 0.05,
+    "bed_contact_area_mm2": 6000.0,
+    "overhang_area_mm2": 0.0,
+    "overhang_pct": 0.0,
+    "total_area_mm2": 19440.0
+  },
+  "unchanged_region": {
+    "passed": true,
+    "triangles_in_strict_outside": 24,
+    "samples": 12,
+    "max_surface_deviation_mm": 1.1087972158850738e-13,
+    "target_max_mm": 1e-05,
+    "transition_band_mm": 1.0,
+    "method": "surface_sample_closest_point"
+  },
+  "rigid_region": {
+    "passed": true,
+    "regions": [
+      {
+        "passed": true,
+        "samples": 22,
+        "max_surface_deviation_mm": 7.105427357601002e-15,
+        "target_max_mm": 1e-05
+      }
+    ]
+  },
+  "bbox_before_mm": [
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      60.0,
+      100.0,
+      38.0
+    ]
+  ],
+  "bbox_after_mm": [
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      60.0,
+      100.0,
+      30.0
+    ]
+  ],
+  "volume_before_mm3": 184833.33,
+  "volume_after_mm3": 115000.0,
+  "volume_delta_mm3": -69833.33,
+  "mass_before": {
+    "pla_solid_g": 229.19,
+    "pla_estimated_print_g": 102.56,
+    "density_g_cm3": 1.24,
+    "infill": 0.15,
+    "shell_factor": 0.35
+  },
+  "mass_after": {
+    "pla_solid_g": 142.6,
+    "pla_estimated_print_g": 63.81,
+    "density_g_cm3": 1.24,
+    "infill": 0.15,
+    "shell_factor": 0.35
+  },
+  "content_hash_after": "260b7b5eb705b10134072bb67ba2ffffebd8fcbcf063c4931c1a22e86d0e728d",
+  "passed": true,
+  "op": "cut_slab",
+  "params": {
+    "keep_below_z": 6,
+    "keep_above_z": 14,
+    "shift_mm": 8
+  },
+  "source_file_sha256": "0866569798646e5214dbb59966dbb310e691b374291535f41944d24ade09328c",
+  "note": null
+}

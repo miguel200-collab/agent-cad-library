@@ -8,8 +8,8 @@ import numpy as np
 import trimesh
 
 from agent_cad_library.point_change.manifold_util import from_manifold, to_manifold
-from agent_cad_library.point_change.recipes.adaptive_opener import add_rings_to_opener
 from agent_cad_library.point_change.recipes.adaptive_loop import add_loop_arms_to_opener
+from agent_cad_library.point_change.recipes.adaptive_opener import add_rings_to_opener
 from agent_cad_library.point_change.recipes.adaptive_thick import add_thick_arms_to_opener
 from agent_cad_library.point_change.selection import SelectionSpec
 

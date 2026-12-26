@@ -5,7 +5,6 @@ from __future__ import annotations
 import numpy as np
 import trimesh
 from scipy.ndimage import gaussian_filter1d
-from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
@@ -13,10 +12,9 @@ from shapely.ops import unary_union
 from agent_cad_library.point_change.manifold_util import cube, from_manifold, to_manifold
 from agent_cad_library.point_change.recipes.adaptive_opener import add_rings_to_opener
 from agent_cad_library.point_change.recipes.adaptive_opener_geom import (
-    CX,
-    K,
     CAP_C,
     CAP_R,
+    CX,
     U,
     V,
     arm_center,
@@ -25,17 +23,16 @@ from agent_cad_library.point_change.recipes.adaptive_opener_geom import (
     loft_rings,
     main_poly,
     mirror_geom,
+    normals,
     path_between,
-    paths,
-    sample_line,
     rings_stage_mesh,
+    sample_line,
+    sbox,
     section_xy,
     smooth,
-    sbox,
     to_design_frame,
     to_print_frame,
 )
-from agent_cad_library.point_change.recipes.adaptive_opener_geom import normals
 
 BASE = arm_center(-20.0)
 
@@ -119,7 +116,7 @@ def design_loop_2d(mesh: trimesh.Trimesh) -> dict:
     full = full.difference(_uni([hole, mirror_geom(hole)]))
     full = main_poly(full)
     full = Polygon(full.exterior, [q for q in full.interiors if Polygon(q).area > 1])
-    return dict(full=full, hole=hole, outer=loop, cap=cap, left=left)
+    return {"full": full, "hole": hole, "outer": loop, "cap": cap, "left": left}
 
 
 def _loop_path(f: Polygon) -> np.ndarray:
@@ -200,7 +197,12 @@ def add_loop_arms_to_opener(mesh: trimesh.Trimesh, params: dict) -> trimesh.Trim
     """Replace straight arms with loop arms; input may be raw opener or rings-stage mesh."""
     raw_original = _resolve_original(mesh, params)
     original_section = to_design_frame(raw_original, params)
-    ring_params = {k: params[k] for k in ("inner_w", "inner_l", "wall") if k in params}
+    ring_params = {
+        k: params[k]
+        for k in ("inner_w", "inner_l", "wall", "bed_align")
+        if k in params
+    }
+    ring_params.setdefault("bed_align", True)
     if params.get("assume_rings") or rings_stage_mesh(original_section):
         rings_mesh = original_section
     else:
@@ -210,7 +212,7 @@ def add_loop_arms_to_opener(mesh: trimesh.Trimesh, params: dict) -> trimesh.Trim
     prep = _prepare4(original_section, rings_mesh)
     d, _c, _n, base, prof = prep
     zs = np.unique(np.round(np.r_[base, 6 - base], 8))
-    rings = [_ring_xy(_layer4(prep, float(z))) for z in zs]
+    rings = [_ring_xy(_layer4(prep, float(z)), n=700) for z in zs]
 
     left = to_manifold(loft_rings(rings, zs))
     hole = d["hole"]
@@ -249,7 +251,11 @@ def add_loop_arms_to_opener(mesh: trimesh.Trimesh, params: dict) -> trimesh.Trim
                 f"second vol={parts[1].volume:.4f}"
             )
     out = parts[0]
-    return to_print_frame(out, params, bed_align=bool(params.get("bed_align", True)))
+    if params.get("bed_align", True):
+        out = to_print_frame(out, params, bed_align=True)
+    else:
+        out.apply_translation(-out.bounds[0])
+    return out
 
 
 def set_original_opener_template(tm: trimesh.Trimesh) -> None:

@@ -89,9 +89,9 @@ def _candidate5(
     zs = np.unique(np.r_[zs, z1])[::-1]
     L = z1 - z0
     t = (zs - z0) / L
-    gz = np.linspace(-46, -86, len(B))
+    np.linspace(-46, -86, len(B))
     b = np.array([_at(B, z) for z in zs])
-    c_idx = np.argmin(abs(XS))
+    np.argmin(abs(XS))
     end = _profile(mesh_a, z1)
     de = (_profile(mesh_a, z1) - _profile(mesh_a, z1 - 0.5)) / 0.5
 

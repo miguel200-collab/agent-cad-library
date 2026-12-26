@@ -10,15 +10,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from scripts.acceptance.case_short_base import run as run_short
-from scripts.acceptance.case_rings import run as run_rings
-from scripts.acceptance.case_thick_arms import run as run_thick
 from scripts.acceptance.case_loop_arms import run as run_loop
+from scripts.acceptance.case_rings import run as run_rings
+from scripts.acceptance.case_short_base import run as run_short
 from scripts.acceptance.case_smooth_neck import run as run_neck
+from scripts.acceptance.case_thick_arms import run as run_thick
 
 
 def main() -> int:
-    base = os.environ.get("PRIVATE_FIXTURES_DIR", os.environ.get("POTETO_PRIVATE_FIXTURES"))
+    base = os.environ.get("PRIVATE_FIXTURES_DIR")
     if not base:
         print("SKIP: set PRIVATE_FIXTURES_DIR to uploaded fixture tree")
         return 0

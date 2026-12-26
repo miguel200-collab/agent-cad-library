@@ -1,0 +1,81 @@
+{
+  "watertight": true,
+  "winding_consistent": true,
+  "single_body": false,
+  "body_count": 2,
+  "manifold_edges": true,
+  "min_wall": {
+    "value_mm": 1.4388300322266587,
+    "method": "inward_ray_pair",
+    "resolution_mm": 1.39,
+    "samples": 4000
+  },
+  "overhang": {
+    "angle_deg": 45.0,
+    "bed_contact_z_max_mm": 0.05,
+    "bed_contact_area_mm2": 4920.0,
+    "overhang_area_mm2": 587.9452600707546,
+    "overhang_pct": 4.256949045399212,
+    "total_area_mm2": 13811.423481946274
+  },
+  "unchanged_region": {
+    "passed": true,
+    "samples": 0,
+    "method": "surface_sample"
+  },
+  "rigid_region": null,
+  "bbox_before_mm": [
+    [
+      -20.0,
+      -29.0,
+      0.0
+    ],
+    [
+      20.0,
+      110.0,
+      12.0
+    ]
+  ],
+  "bbox_after_mm": [
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      40.0,
+      139.0,
+      12.0
+    ]
+  ],
+  "volume_before_mm3": 50273.44,
+  "volume_after_mm3": 25316.84,
+  "volume_delta_mm3": -24956.6,
+  "mass_before": {
+    "pla_solid_g": 62.34,
+    "pla_estimated_print_g": 27.9,
+    "density_g_cm3": 1.24,
+    "infill": 0.15,
+    "shell_factor": 0.35
+  },
+  "mass_after": {
+    "pla_solid_g": 31.39,
+    "pla_estimated_print_g": 14.05,
+    "density_g_cm3": 1.24,
+    "infill": 0.15,
+    "shell_factor": 0.35
+  },
+  "content_hash_after": "1dbb022869e3a7dc0a7152e16d9c09ef2f487a5b27812fa2cca1670f59316b52",
+  "passed": false,
+  "op": "mirror",
+  "params": {
+    "plane_normal": [
+      1,
+      0,
+      0
+    ],
+    "union_mirrored_half": false
+  },
+  "source_file_sha256": "2550a8015c8221ec563af98f25b471ba17958a40f5e09360d96657b6524ffba8",
+  "note": null
+}

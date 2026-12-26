@@ -7,16 +7,19 @@ import cProfile
 import io
 import json
 import pstats
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
-import trimesh
 
-from agent_cad_library.point_change.mesh_io import mesh_to_canonical, pack_stl_binary, write_3mf_deterministic
+from agent_cad_library.point_change.mesh_io import (
+    mesh_to_canonical,
+    pack_stl_binary,
+    write_3mf_deterministic,
+)
 from agent_cad_library.point_change.ops.registry import run_op
 from agent_cad_library.point_change.selection import SelectionSpec
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from fixtures.mesh_generators import subdivided_sphere

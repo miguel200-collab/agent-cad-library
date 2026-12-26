@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import trimesh
+
 from agent_cad_library.point_change.apply import apply_change
 from tests.point_change_metrics import symmetric_hausdorff, voxel_iou
-import trimesh
 
 
 def compare_case(
