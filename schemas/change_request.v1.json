@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/miguel200-collab/agent-cad-library/schemas/change_request.v1.json",
+  "title": "point-change request v1",
+  "type": "object",
+  "required": ["schema_version", "op", "params", "selection"],
+  "$defs": {
+    "Selection": {
+      "type": "object",
+      "description": "Where the edit applies. Geometric selectors and face_ids are resolved in v1. Optional part and card_hash are reserved for a later viewer PR: a cached part card JSON (region ids, named parts, symmetry, adjacency) will resolve part to face_ids at apply time without bumping schema_version for requests that already use face_ids or boxes.",
+      "properties": {
+        "face_ids": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "description": "Triangle indices (mesh face ids) included in the edit region."
+        },
+        "axis_aligned_box": {
+          "type": "object",
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+          },
+          "additionalProperties": false
+        },
+        "oriented_box": { "type": "object", "additionalProperties": true },
+        "plane": { "type": "object", "additionalProperties": true },
+        "z_range": {
+          "type": "object",
+          "required": ["z_min", "z_max"],
+          "properties": {
+            "z_min": { "type": "number" },
+            "z_max": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "transition_band_mm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Bounded band outside the selection where topology may change; strict unchanged proof applies beyond this band."
+        },
+        "part": {
+          "type": "string",
+          "description": "Named part from a part card (e.g. left_arm, tape_pad). Resolved to face_ids when part cards are enabled."
+        },
+        "card_hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 of the part card JSON file used to resolve part."
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "source_file_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "op": {
+      "type": "string",
+      "enum": ["cut_slab", "local_offset", "blend_smooth", "add_ring", "fillet_region", "mirror"]
+    },
+    "params": { "type": "object" },
+    "selection": { "$ref": "#/$defs/Selection" },
+    "camera": {
+      "type": "object",
+      "properties": {
+        "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "fov_deg": { "type": "number" }
+      }
+    },
+    "note": { "type": "string" },
+    "parent_variant_id": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}
