@@ -1,6 +1,6 @@
 # Point-change viewer benchmarks
 
-Procedural icosphere meshes only (no third-party STLs). **Software-rendered** headless Chromium on Linux CI hardware; GPU timings on Miguel's Mac are still manual ([`docs/mac_gpu_timing.md`](mac_gpu_timing.md)).
+Procedural icosphere meshes only (no third-party STLs). **Software-rendered** headless Chromium on Linux CI hardware; GPU timings on Miguel's Mac are manual ([`docs/mac_gpu_timing.md`](mac_gpu_timing.md)).
 
 ```bash
 cd viewer && npm ci && npm run build
@@ -10,24 +10,26 @@ uv run python scripts/run_viewer_benchmarks.py
 uv run python scripts/viewer_parse_microbench.py
 ```
 
-CI uses `--quick` (skips 5.24M).
+Defaults: **median of 5** full page loads per mesh size; each load records the **median of 5** box-select samples (GPU drained, **before** the orbit stress loop). `docs/viewer_benchmarks_report.json` includes `machine`, `runs_median_of`, and `selection_samples_per_run`.
+
+CI uses `--quick` (skips 5.24M) but keeps the same repeat counts.
 
 ## End-to-end viewer stages (software rendering)
 
 `nav_until_ready_ms` is browser goto until `__viewerReady`. Split timings from `window.__profile` after mesh load: **fetch**, **parse**, **bvh_ms**, **gpu_upload_ms** (mesh colors + scene attach, not BVH), **first_frame_ms**.
 
-Box-select release timings (mouseup on drag): **release_to_count_ms** includes GPU/CPU face-id compute plus counter DOM update; **release_to_paint_ms** waits for double `requestAnimationFrame` after the highlight mesh update. **Sel. highlight** is the `setSelectedFaces` attribute pass only (counted once).
+Box-select release timings: **release_to_count_ms** (mouseup through count DOM update, including compute) and **release_to_paint_ms** (double `requestAnimationFrame` after highlight). Reported values are medians of 5 in-page samples per benchmark run, then medians across 5 runs (see JSON).
 
 | Label | Actual tris | Nav ready (ms) | Fetch | Parse | BVH | GPU upload | First frame | Sel. compute | Sel. highlight | Release→count | Release→paint | Hover | Orbit (med) |
 |-------|-------------|----------------|-------|-------|-----|------------|-------------|--------------|----------------|---------------|---------------|-------|-------------|
-| 20k | 20,480 | 1102 | 97 | 0.1 | 45 | 19 | 74 | 574 | 5 | 583 | 699 | 0.9 | 60 |
-| 327k | 327,680 | 6214 | 726 | 0.1 | 463 | 82 | 190 | 404 | 6 | 421 | 1363 | 0.9 | 1119 |
-| ~2M | 2,000,000 | 22972 | 3276 | 0.2 | 1444 | 315 | 709 | 1200 | 36 | 1244 | 7592 | 0.8 | 2606 |
-| 5.24M | 5,242,880 | 48301 | 8066 | 0.0 | 3527 | 686 | 2015 | 1810 | 43 | 1867 | 11205 | 1.0 | 14836 |
+| 20k | 20,480 | 1244 | 109 | 0.1 | 62 | 18 | 67 | 182 | 0.3 | 183 | 286 | 0.4 | 110 |
+| 327k | 327,680 | 6191 | 678 | 0.1 | 279 | 60 | 183 | 1509 | 4 | 1524 | 2809 | 0.5 | 1189 |
+| ~2M | 2,000,000 | 37591 | 3715 | 0.1 | 1640 | 340 | 757 | 9965 | 26 | 10016 | 17335 | 0.5 | 7417 |
+| 5.24M | 5,242,880 | 76691 | 10053 | 0.2 | 4214 | 900 | 2434 | 20948 | 57 | 21021 | 37909 | 0.5 | 15577 |
 
-Source: `docs/viewer_benchmarks_report.json`.
+Source: `docs/viewer_benchmarks_report.json` (this host: 5 runs × 5 selection samples, medians).
 
-**Verifier reference** (same buckets, software render on verifier host): ~2M **release→count / release→paint** ≈ **195 / 800 ms**; 5.24M ≈ **402 / 1,795 ms**. Absolute numbers vary by CPU/GPU and Chromium build.
+**Verifier reference** (software render, medians): release→count / release→paint — 20k **16 / 39 ms**; 327k **39 / 140 ms**; ~2M **150 / 723 ms**; 5.24M **381 / 1,771 ms**. Absolute numbers vary by machine and Chromium build.
 
 Orbit uses camera `__orbitStep` rotation, not wheel zoom.
 

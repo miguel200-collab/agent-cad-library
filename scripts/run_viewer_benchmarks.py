@@ -5,15 +5,27 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import platform
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from statistics import median
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests"))
+
+
+def _machine_info() -> dict:
+    return {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "cpu_count": platform.processor() or None,
+        "logical_cpus": os.cpu_count(),
+    }
 
 
 def _write_mesh(tris: int, path: Path, *, near: bool = False) -> int:
@@ -38,11 +50,20 @@ def _wait_url(url: str, proc: subprocess.Popen[str], timeout: float = 600) -> No
     raise TimeoutError(url)
 
 
-def run_case(label: str, tris: int, port: int, *, near: bool, quick: bool) -> dict:
-    heavy = tris >= 1_500_000
-    if quick and heavy:
-        return {"label": label, "target_tris": tris, "skipped": True}
+def _median_field(runs: list[dict], key: str, digits: int = 2) -> float:
+    vals = [float(r[key]) for r in runs]
+    return round(median(vals), digits)
 
+
+def run_case_once(
+    label: str,
+    tris: int,
+    port: int,
+    *,
+    near: bool,
+    selection_samples: int,
+) -> dict:
+    heavy = tris >= 1_500_000
     with tempfile.TemporaryDirectory() as td:
         stl = Path(td) / "mesh.stl"
         actual = _write_mesh(tris, stl, near=near)
@@ -81,26 +102,11 @@ def run_case(label: str, tris: int, port: int, *, near: bool, quick: bool) -> di
                 profile = page.evaluate("() => window.__profile || {}")
                 page.evaluate("() => { window.__skipWallHover = true; }")
 
-                box = page.locator('[data-testid="viewport-canvas"]').bounding_box()
-                x0, y0 = box["x"] + 40, box["y"] + 40
-                x1, y1 = box["x"] + box["width"] - 40, box["y"] + box["height"] - 40
-                page.mouse.move(x0, y0)
-                page.mouse.down()
-                page.mouse.move(x1, y1)
-                page.mouse.up()
-                page.wait_for_function(
-                    "() => (window.__lastReleaseToPaintMs || 0) > 0",
-                    timeout=120_000,
-                )
                 sel = page.evaluate(
-                    """() => ({
-                      compute: window.__lastBoxSelectComputeMs || 0,
-                      highlight: window.__lastSelectionHighlightMs || 0,
-                      release_to_count_ms: window.__lastReleaseToCountMs || 0,
-                      release_to_paint_ms: window.__lastReleaseToPaintMs || 0,
-                    })"""
+                    f"async () => await window.measureSelectionSamples({selection_samples})"
                 )
 
+                box = page.locator('[data-testid="viewport-canvas"]').bounding_box()
                 for i in range(5):
                     hx = box["x"] + box["width"] * (0.25 + i * 0.1)
                     page.mouse.move(hx, box["y"] + box["height"] * 0.5)
@@ -140,18 +146,67 @@ def run_case(label: str, tris: int, port: int, *, near: bool, quick: bool) -> di
         "bvh_ms": round(float(profile.get("bvhMs", 0)), 2),
         "gpu_upload_ms": round(float(profile.get("gpuUploadMs", 0)), 2),
         "first_frame_ms": profile.get("firstFrameMs", 0),
-        "selection_compute_ms": round(float(sel["compute"]), 2),
-        "selection_highlight_ms": round(float(sel["highlight"]), 2),
-        "release_to_count_ms": round(float(sel["release_to_count_ms"]), 2),
-        "release_to_paint_ms": round(float(sel["release_to_paint_ms"]), 2),
+        "selection_compute_ms": round(float(sel.get("compute_ms", 0)), 2),
+        "selection_highlight_ms": round(float(sel.get("highlight_ms", 0)), 2),
+        "release_to_count_ms": round(float(sel.get("release_to_count_ms", 0)), 2),
+        "release_to_paint_ms": round(float(sel.get("release_to_paint_ms", 0)), 2),
+        "selection_sample_count": int(sel.get("sample_count", selection_samples)),
         "hover_pick_median_ms": round(float(hover_med), 3),
         "orbit_frame_median_ms": round(float(orbit_med), 2),
     }
 
 
+def run_case(
+    label: str,
+    tris: int,
+    port: int,
+    *,
+    near: bool,
+    quick: bool,
+    repeats: int,
+    selection_samples: int,
+) -> dict:
+    heavy = tris >= 1_500_000
+    if quick and heavy:
+        return {"label": label, "target_tris": tris, "skipped": True}
+
+    runs = [
+        run_case_once(label, tris, port + r, near=near, selection_samples=selection_samples)
+        for r in range(repeats)
+    ]
+    med = {
+        "label": label,
+        "target_tris": tris,
+        "actual_tris": runs[0]["actual_tris"],
+        "runs_median_of": repeats,
+        "selection_sample_count": selection_samples,
+        "server_ready_ms": _median_field(runs, "server_ready_ms", 1),
+        "nav_until_ready_ms": _median_field(runs, "nav_until_ready_ms", 1),
+        "fetch_ms": _median_field(runs, "fetch_ms", 2),
+        "parse_ms": _median_field(runs, "parse_ms", 2),
+        "bvh_ms": _median_field(runs, "bvh_ms", 2),
+        "gpu_upload_ms": _median_field(runs, "gpu_upload_ms", 2),
+        "first_frame_ms": _median_field(runs, "first_frame_ms", 2),
+        "selection_compute_ms": _median_field(runs, "selection_compute_ms", 2),
+        "selection_highlight_ms": _median_field(runs, "selection_highlight_ms", 2),
+        "release_to_count_ms": _median_field(runs, "release_to_count_ms", 2),
+        "release_to_paint_ms": _median_field(runs, "release_to_paint_ms", 2),
+        "hover_pick_median_ms": _median_field(runs, "hover_pick_median_ms", 3),
+        "orbit_frame_median_ms": _median_field(runs, "orbit_frame_median_ms", 2),
+    }
+    return med
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--repeats", type=int, default=5, help="Median of this many full page runs per case")
+    parser.add_argument(
+        "--selection-samples",
+        type=int,
+        default=5,
+        help="Median box-select samples per run (idle GPU, before orbit)",
+    )
     parser.add_argument("-o", "--output", default=str(REPO / "docs" / "viewer_benchmarks_report.json"))
     args = parser.parse_args()
 
@@ -164,12 +219,28 @@ def main() -> int:
     rows = []
     port = 19300
     for label, tris, near in cases:
-        port += 1
-        print(f"benchmark {label} ({tris})...", flush=True)
-        rows.append(run_case(label, tris, port, near=near, quick=args.quick))
+        port += 10
+        print(f"benchmark {label} ({tris}) x{args.repeats}...", flush=True)
+        rows.append(
+            run_case(
+                label,
+                tris,
+                port,
+                near=near,
+                quick=args.quick,
+                repeats=args.repeats,
+                selection_samples=args.selection_samples,
+            )
+        )
 
+    payload = {
+        "machine": _machine_info(),
+        "runs_median_of": args.repeats,
+        "selection_samples_per_run": args.selection_samples,
+        "cases": rows,
+    }
     out = Path(args.output)
-    out.write_text(json.dumps({"cases": rows}, indent=2), encoding="utf-8")
+    out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(json.dumps(rows, indent=2))
     return 0
 

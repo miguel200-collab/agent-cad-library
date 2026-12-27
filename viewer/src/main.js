@@ -735,6 +735,49 @@ async function boot() {
   }
 }
 
+async function drainGpuIdle() {
+  try {
+    const gl = renderer.getContext();
+    if (typeof gl.finish === "function") gl.finish();
+    const px = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  } catch {
+    /* software WebGL may omit readPixels paths */
+  }
+  await new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  });
+}
+
+function medianOf(nums) {
+  if (!nums.length) return 0;
+  const s = [...nums].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+}
+
+async function measureSelectionSamples(sampleCount = 5) {
+  const counts = [];
+  const paints = [];
+  const computes = [];
+  const highlights = [];
+  for (let i = 0; i < sampleCount; i++) {
+    await drainGpuIdle();
+    setSelectedFaces([], "replace");
+    await runBoxSelectBenchmarkSample();
+    counts.push(window.__lastReleaseToCountMs || 0);
+    paints.push(window.__lastReleaseToPaintMs || 0);
+    computes.push(window.__lastBoxSelectComputeMs || 0);
+    highlights.push(window.__lastSelectionHighlightMs || 0);
+  }
+  return {
+    sample_count: sampleCount,
+    compute_ms: medianOf(computes),
+    highlight_ms: medianOf(highlights),
+    release_to_count_ms: medianOf(counts),
+    release_to_paint_ms: medianOf(paints),
+  };
+}
+
 async function runBoxSelectBenchmarkSample() {
   const rect = canvas.getBoundingClientRect();
   const x0 = rect.left + 40;
@@ -758,14 +801,13 @@ async function runBoxSelectBenchmarkSample() {
 }
 
 async function runClientBenchmark() {
+  window.__skipWallHover = true;
+  const selection = await measureSelectionSamples(5);
   const orbitFrames = [];
   for (let i = 0; i < 30; i++) {
     orbitFrames.push(window.__orbitStep() || 0);
   }
-  orbitFrames.sort((a, b) => a - b);
-  const orbitMed = orbitFrames[Math.floor(orbitFrames.length / 2)] || 0;
-  window.__skipWallHover = true;
-  await runBoxSelectBenchmarkSample();
+  const orbitMed = medianOf(orbitFrames);
   const report = {
     recorded_at: new Date().toISOString(),
     triangle_count: faceCount,
@@ -787,12 +829,7 @@ async function runClientBenchmark() {
       }
     })(),
     load: { ...(window.__profile || {}) },
-    selection: {
-      compute_ms: window.__lastBoxSelectComputeMs || 0,
-      highlight_ms: window.__lastSelectionHighlightMs || 0,
-      release_to_count_ms: window.__lastReleaseToCountMs || 0,
-      release_to_paint_ms: window.__lastReleaseToPaintMs || 0,
-    },
+    selection,
     hover_pick_ms: window.__lastHoverPickMs || 0,
     orbit_frame_median_ms: orbitMed,
   };
@@ -809,6 +846,9 @@ async function runClientBenchmark() {
 }
 
 window.runClientBenchmark = runClientBenchmark;
+window.drainGpuIdle = drainGpuIdle;
+window.measureSelectionSamples = measureSelectionSamples;
+window.runBoxSelectBenchmarkSample = runBoxSelectBenchmarkSample;
 
 let lastFrame = performance.now();
 function animate() {

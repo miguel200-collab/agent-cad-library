@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import mimetypes
 import shutil
+import signal
 import tempfile
 import threading
 import uuid
@@ -28,6 +30,31 @@ from agent_cad_library.point_change.viewer_security import SessionAssets, enforc
 from agent_cad_library.point_change.wall_sample import wall_thickness_at_point
 
 STATIC_ROOT = Path(__file__).resolve().parent / "static"
+
+
+def _register_session_dir_cleanup(session_dir: Path) -> None:
+    """Remove tempfile.mkdtemp(prefix=point-change-view-*) on exit or SIGINT/SIGTERM."""
+
+    cleaned = False
+
+    def cleanup() -> None:
+        nonlocal cleaned
+        if cleaned:
+            return
+        cleaned = True
+        shutil.rmtree(session_dir, ignore_errors=True)
+
+    atexit.register(cleanup)
+
+    def _signal_handler(signum: int, _frame: Any) -> None:
+        cleanup()
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _signal_handler)
+        except ValueError:
+            pass
 
 
 class ViewerState:
@@ -299,6 +326,7 @@ def serve_viewer(
         raise FileNotFoundError(mesh_path)
 
     session_dir = Path(tempfile.mkdtemp(prefix="point-change-view-"))
+    _register_session_dir_cleanup(session_dir)
     store = VariantStore(variant_store) if variant_store else VariantStore(session_dir / "variants")
     state = ViewerState(mesh_path, store, session_dir, bind_host=host, port=port)
 
@@ -317,6 +345,7 @@ def serve_viewer(
         server.serve_forever()
     finally:
         shutil.rmtree(session_dir, ignore_errors=True)
+        server.server_close()
 
 
 def serve_viewer_background(
@@ -329,6 +358,7 @@ def serve_viewer_background(
     """Start server in a daemon thread; port 0 picks a free port. For tests."""
     mesh_path = Path(mesh_path)
     session_dir = Path(tempfile.mkdtemp(prefix="point-change-view-"))
+    _register_session_dir_cleanup(session_dir)
     store = VariantStore(variant_store) if variant_store else VariantStore(session_dir / "variants")
     state = ViewerState(mesh_path, store, session_dir, bind_host=host, port=port or 0)
     Handler = make_handler(state)
@@ -338,4 +368,12 @@ def serve_viewer_background(
     state.port = bound_port
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+
+    _orig_shutdown = server.shutdown
+
+    def shutdown() -> None:
+        _orig_shutdown()
+        shutil.rmtree(session_dir, ignore_errors=True)
+
+    server.shutdown = shutdown  # type: ignore[method-assign]
     return server, state, f"http://{bind_host}:{bound_port}/"

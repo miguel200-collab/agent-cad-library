@@ -1,8 +1,24 @@
 # Mac GPU timing recipe (Miguel)
 
-Plain steps to capture real GPU browser timings for the point-change viewer. Everything stays under the repo directory.
+Plain steps to capture real GPU browser timings for the point-change viewer.
 
-## One-time setup
+**Where files go:** clone and benchmark meshes (`bench_meshes/`) live in the repo. The viewer also creates a temp session under `/tmp/point-change-view-*` (removed when the server exits). Browser benchmarks download JSON to **~/Downloads** (default). `uv` and `npm` use their normal caches outside the repo. Paste results back into `bench_meshes/results/` in the repo when asked.
+
+## Prerequisites (macOS, one-time)
+
+Install these before the repo steps below:
+
+1. **Git** — open Terminal and run `xcode-select --install` if `git` is missing (Apple’s command-line tools installer).
+2. **Node.js + npm** — either install from [https://nodejs.org/](https://nodejs.org/) (LTS installer), or with Homebrew: `brew install node`.
+3. **uv** (Python env manager):
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Then restart Terminal (or `source` your shell profile) so `uv` is on your `PATH`.
+
+## One-time repo setup
 
 ```bash
 git clone https://github.com/miguel200-collab/agent-cad-library.git
@@ -59,7 +75,12 @@ Open:
 http://127.0.0.1:8766/?bench=1
 ```
 
-Save the download as `bench_meshes/results/mac_5_24m.json`.
+Wait for the page to load; your browser downloads `mac_gpu_timing_5242880tris.json`. Move it into the repo:
+
+```bash
+mkdir -p bench_meshes/results
+mv ~/Downloads/mac_gpu_timing_5242880tris.json bench_meshes/results/mac_5_24m.json
+```
 
 ## What to paste back
 
@@ -68,7 +89,7 @@ Paste the contents of **both** files (or attach them in the PR comment):
 - `bench_meshes/results/mac_2m.json`
 - `bench_meshes/results/mac_5_24m.json`
 
-Each JSON includes `browser`, `gpu`, `load` (fetch, parse, bvhMs, gpuUploadMs, firstFrameMs), `selection` (`release_to_count_ms`, `release_to_paint_ms`), and `orbit_frame_median_ms`.
+Each JSON includes `browser`, `gpu`, `load` (fetch, parse, bvhMs, gpuUploadMs, firstFrameMs), `selection` (median of **5** box-select samples taken **before** the orbit stress loop: `release_to_count_ms`, `release_to_paint_ms`), and `orbit_frame_median_ms`.
 
 ## Re-run benchmark without reloading
 
