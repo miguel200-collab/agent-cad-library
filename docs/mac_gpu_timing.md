@@ -89,7 +89,7 @@ Paste the contents of **both** files (or attach them in the PR comment):
 - `bench_meshes/results/mac_2m.json`
 - `bench_meshes/results/mac_5_24m.json`
 
-Each JSON includes `browser`, `gpu`, `load` (fetch, parse, bvhMs, gpuUploadMs, firstFrameMs), `selection` (median of **5** box-select samples taken **before** the orbit stress loop: `release_to_count_ms`, `release_to_paint_ms`), and `orbit_frame_median_ms`.
+Each JSON includes `browser`, `gpu`, `load` (fetch, parse, bvhMs, gpuUploadMs, firstFrameMs), `selection_manual_drag` and `selection_bench` (each median of **5** samples; bench uses a 1px `readPixels` fence, no extra rAF, and runs **before** the orbit loop), plus `bench_phase_log` and `orbit_frame_median_ms`.
 
 ## Re-run benchmark without reloading
 

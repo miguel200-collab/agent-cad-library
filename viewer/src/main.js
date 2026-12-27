@@ -735,7 +735,8 @@ async function boot() {
   }
 }
 
-async function drainGpuIdle() {
+/** Sync GPU queue without extra rAF waits (readPixels fence). */
+function drainGpuIdle() {
   try {
     const gl = renderer.getContext();
     if (typeof gl.finish === "function") gl.finish();
@@ -744,9 +745,11 @@ async function drainGpuIdle() {
   } catch {
     /* software WebGL may omit readPixels paths */
   }
-  await new Promise((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(resolve));
-  });
+}
+
+function benchLogPhase(name) {
+  if (!window.__benchPhaseLog) window.__benchPhaseLog = [];
+  window.__benchPhaseLog.push(name);
 }
 
 function medianOf(nums) {
@@ -755,13 +758,29 @@ function medianOf(nums) {
   return s[Math.floor(s.length / 2)];
 }
 
+async function measureManualDragSamples(sampleCount = 5) {
+  const counts = [];
+  const paints = [];
+  for (let i = 0; i < sampleCount; i++) {
+    setSelectedFaces([], "replace");
+    await runBoxSelectBenchmarkSample();
+    counts.push(window.__lastReleaseToCountMs || 0);
+    paints.push(window.__lastReleaseToPaintMs || 0);
+  }
+  return {
+    sample_count: sampleCount,
+    release_to_count_ms: medianOf(counts),
+    release_to_paint_ms: medianOf(paints),
+  };
+}
+
 async function measureSelectionSamples(sampleCount = 5) {
   const counts = [];
   const paints = [];
   const computes = [];
   const highlights = [];
   for (let i = 0; i < sampleCount; i++) {
-    await drainGpuIdle();
+    drainGpuIdle();
     setSelectedFaces([], "replace");
     await runBoxSelectBenchmarkSample();
     counts.push(window.__lastReleaseToCountMs || 0);
@@ -800,14 +819,36 @@ async function runBoxSelectBenchmarkSample() {
   });
 }
 
-async function runClientBenchmark() {
+async function runClientBenchmark(options = {}) {
+  const selectionBeforeOrbit = options.selectionBeforeOrbit !== false;
+  window.__benchPhaseLog = [];
   window.__skipWallHover = true;
-  const selection = await measureSelectionSamples(5);
-  const orbitFrames = [];
-  for (let i = 0; i < 30; i++) {
-    orbitFrames.push(window.__orbitStep() || 0);
+  benchLogPhase("manual_drag_samples_start");
+  const selectionManualDrag = await measureManualDragSamples(5);
+  benchLogPhase("manual_drag_samples_end");
+  let selectionBench;
+  let orbitMed = 0;
+  const runOrbitLoop = () => {
+    benchLogPhase("orbit_start");
+    const orbitFrames = [];
+    for (let i = 0; i < 30; i++) {
+      orbitFrames.push(window.__orbitStep() || 0);
+    }
+    benchLogPhase("orbit_end");
+    return medianOf(orbitFrames);
+  };
+  const runBenchSelection = async () => {
+    benchLogPhase("bench_selection_samples_start");
+    selectionBench = await measureSelectionSamples(5);
+    benchLogPhase("bench_selection_samples_end");
+  };
+  if (selectionBeforeOrbit) {
+    await runBenchSelection();
+    orbitMed = runOrbitLoop();
+  } else {
+    orbitMed = runOrbitLoop();
+    await runBenchSelection();
   }
-  const orbitMed = medianOf(orbitFrames);
   const report = {
     recorded_at: new Date().toISOString(),
     triangle_count: faceCount,
@@ -829,7 +870,10 @@ async function runClientBenchmark() {
       }
     })(),
     load: { ...(window.__profile || {}) },
-    selection,
+    bench_phase_log: [...window.__benchPhaseLog],
+    selection_manual_drag: selectionManualDrag,
+    selection_bench: selectionBench,
+    selection: selectionBench,
     hover_pick_ms: window.__lastHoverPickMs || 0,
     orbit_frame_median_ms: orbitMed,
   };
@@ -848,7 +892,9 @@ async function runClientBenchmark() {
 window.runClientBenchmark = runClientBenchmark;
 window.drainGpuIdle = drainGpuIdle;
 window.measureSelectionSamples = measureSelectionSamples;
+window.measureManualDragSamples = measureManualDragSamples;
 window.runBoxSelectBenchmarkSample = runBoxSelectBenchmarkSample;
+window.benchLogPhase = benchLogPhase;
 
 let lastFrame = performance.now();
 function animate() {

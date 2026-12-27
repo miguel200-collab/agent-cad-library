@@ -19,5 +19,7 @@ mac_gpu_bench	?bench=1 and runClientBenchmark	download JSON for Miguel Mac GPU c
 bench_selection_order	5 selection medians before orbit loop	orbit was starving GPU queue before box select
 benchmark_report	median of 5 page runs + machine in JSON	verifier stable software-render rows
 viewer_session_tmp	atexit SIGINT SIGTERM rmtree point-change-view-*	honest mac doc; temp dir not repo-local
+gpu_drain_fence	readPixels only no rAF in drainGpuIdle	rAF wait inflated every bench sample
+bench_phase_log	selection before orbit in __benchPhaseLog	test_run_client_benchmark_mutant_order fails phase assert
 viewer_apply_api	ThreadingHTTPServer not new deps	offline local tool; apply reuses apply_change
 part_cards_deferred	selection keeps part+card_hash fields only	viewer exports face_ids until next PR

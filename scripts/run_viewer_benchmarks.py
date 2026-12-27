@@ -19,13 +19,40 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests"))
 
 
+def _host_note() -> str | None:
+    try:
+        load1, _, _ = os.getloadavg()
+        cpus = os.cpu_count() or 1
+        if load1 > cpus * 0.75:
+            return f"elevated_load_1m={load1:.2f} on {cpus} cpus; medians may be high"
+    except (AttributeError, OSError):
+        pass
+    return None
+
+
 def _machine_info() -> dict:
     return {
         "platform": platform.platform(),
+        "arch": platform.machine(),
         "python": platform.python_version(),
-        "cpu_count": platform.processor() or None,
         "logical_cpus": os.cpu_count(),
     }
+
+
+def _manual_release_count_median(page, *, samples: int = 5) -> float:
+    box = page.locator('[data-testid="viewport-canvas"]').bounding_box()
+    x0, y0 = box["x"] + 40, box["y"] + 40
+    x1, y1 = box["x"] + box["width"] - 40, box["y"] + box["height"] - 40
+    counts: list[float] = []
+    for _ in range(samples):
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        page.mouse.move(x1, y1)
+        page.mouse.up()
+        page.wait_for_function("() => (window.__lastReleaseToPaintMs || 0) > 0", timeout=120_000)
+        counts.append(float(page.evaluate("() => window.__lastReleaseToCountMs || 0")))
+        page.locator("#btn-clear").click()
+    return round(median(counts), 2)
 
 
 def _write_mesh(tris: int, path: Path, *, near: bool = False) -> int:
@@ -102,6 +129,7 @@ def run_case_once(
                 profile = page.evaluate("() => window.__profile || {}")
                 page.evaluate("() => { window.__skipWallHover = true; }")
 
+                manual_count = _manual_release_count_median(page, samples=selection_samples)
                 sel = page.evaluate(
                     f"async () => await window.measureSelectionSamples({selection_samples})"
                 )
@@ -148,6 +176,8 @@ def run_case_once(
         "first_frame_ms": profile.get("firstFrameMs", 0),
         "selection_compute_ms": round(float(sel.get("compute_ms", 0)), 2),
         "selection_highlight_ms": round(float(sel.get("highlight_ms", 0)), 2),
+        "manual_release_to_count_ms": manual_count,
+        "release_to_count_ms_bench": round(float(sel.get("release_to_count_ms", 0)), 2),
         "release_to_count_ms": round(float(sel.get("release_to_count_ms", 0)), 2),
         "release_to_paint_ms": round(float(sel.get("release_to_paint_ms", 0)), 2),
         "selection_sample_count": int(sel.get("sample_count", selection_samples)),
@@ -189,7 +219,9 @@ def run_case(
         "first_frame_ms": _median_field(runs, "first_frame_ms", 2),
         "selection_compute_ms": _median_field(runs, "selection_compute_ms", 2),
         "selection_highlight_ms": _median_field(runs, "selection_highlight_ms", 2),
-        "release_to_count_ms": _median_field(runs, "release_to_count_ms", 2),
+        "manual_release_to_count_ms": _median_field(runs, "manual_release_to_count_ms", 2),
+        "release_to_count_ms_bench": _median_field(runs, "release_to_count_ms_bench", 2),
+        "release_to_count_ms": _median_field(runs, "release_to_count_ms_bench", 2),
         "release_to_paint_ms": _median_field(runs, "release_to_paint_ms", 2),
         "hover_pick_median_ms": _median_field(runs, "hover_pick_median_ms", 3),
         "orbit_frame_median_ms": _median_field(runs, "orbit_frame_median_ms", 2),
@@ -233,8 +265,10 @@ def main() -> int:
             )
         )
 
+    note = _host_note()
     payload = {
         "machine": _machine_info(),
+        "host_note": note,
         "runs_median_of": args.repeats,
         "selection_samples_per_run": args.selection_samples,
         "cases": rows,
