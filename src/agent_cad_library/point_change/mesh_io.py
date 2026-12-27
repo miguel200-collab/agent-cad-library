@@ -14,13 +14,20 @@ from agent_cad_library.point_change.mesh_canonical import (
     canonical_vertices,
     pack_stl_binary,
 )
+from agent_cad_library.point_change.mesh_geom import triangle_soup, weld_mesh
 
 
 def load_mesh(path: str | Path, *, process: bool = False) -> trimesh.Trimesh:
-    tm = trimesh.load(str(path), force="mesh", process=process)
-    if isinstance(tm, trimesh.Scene):
-        tm = trimesh.util.concatenate(tuple(tm.geometry.values()))
-    return tm
+    """Load a mesh, weld vertices for topology, and keep the original triangle soup."""
+    raw = trimesh.load(str(path), force="mesh", process=process)
+    if isinstance(raw, trimesh.Scene):
+        raw = trimesh.util.concatenate(tuple(raw.geometry.values()))
+    source = triangle_soup(raw)
+    welded = weld_mesh(raw)
+    welded.metadata = dict(getattr(welded, "metadata", {}) or {})
+    welded.metadata["source_triangles"] = source
+    welded.metadata["source_path"] = str(path)
+    return welded
 
 
 def mesh_to_canonical(tm: trimesh.Trimesh) -> tuple[np.ndarray, np.ndarray]:
@@ -42,12 +49,12 @@ def align_to_bed(tm: trimesh.Trimesh) -> trimesh.Trimesh:
     out = tm.copy()
     mn = out.bounds[0].copy()
     out.apply_translation([-mn[0], -mn[1], -mn[2]])
+    if "source_triangles" in getattr(tm, "metadata", {}):
+        out.metadata = dict(tm.metadata)
     return out
 
 
-def write_stl_deterministic(
-    vertices: np.ndarray, faces: np.ndarray, path: str | Path
-) -> str:
+def write_stl_deterministic(vertices: np.ndarray, faces: np.ndarray, path: str | Path) -> str:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = pack_stl_binary(vertices, faces)
@@ -91,9 +98,6 @@ def write_3mf_deterministic(
     rels_xml = ET.tostring(rels, xml_declaration=True, encoding="utf-8")
 
     fixed_time = (2020, 1, 1, 0, 0, 0)
-    model_info = ZipInfo("3D/3dmodel.model", date_time=fixed_time)
-    model_info.compress_type = ZIP_DEFLATED
-
     model_root = ET.Element("model", unit="millimeter", xmlns=core_ns)
     resources = ET.SubElement(model_root, "resources")
     obj = ET.SubElement(resources, "object", id="1", type="model")

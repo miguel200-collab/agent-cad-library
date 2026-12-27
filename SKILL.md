@@ -21,10 +21,11 @@ For **imported or generated meshes**, prefer the `point_change` layer over one-o
 from agent_cad_library.point_change import apply_change
 
 apply_change("part.stl", {
-    "schema_version": 1,
-    "op": "cut_slab",
-    "params": {"keep_below_z": 8, "keep_above_z": 19, "shift_mm": 12},
-    "selection": {"z_range": {"z_min": 8, "z_max": 19}, "transition_band_mm": 1.0},
+    "op": "cut",
+    "region": {"z_range": [6, 14], "band": 1},
+    "keep_below_z": 6,
+    "keep_above_z": 14,
+    "shift_mm": 8,
 }, "/tmp/out")
 # writes /tmp/out/out.stl, out.3mf, report.json, preview.png
 ```
@@ -33,7 +34,7 @@ CLI: `uv run point-change apply part.stl request.json -o /tmp/out`
 
 **Viewer:** build once (`cd viewer && npm ci && npm run build`), then `uv run point-change view part.stl`. Box-select or shift-click faces, pick an op, export JSON or Apply. An agent can apply exported JSON with the same `point-change apply` command above.
 
-Ops: `cut_slab`, `local_offset`, `blend_smooth`, `add_ring`, `fillet_region`, `mirror`. Schema: `schemas/change_request.v1.json`.
+Short requests expand to schema v1. Ops: `cut_slab`, `local_offset`, `blend_smooth`, `add_ring`, `fillet_region`, `mirror`, `loft`, `extrude`, `boolean`, `clip`, `compose`. Aliases: `cut`, `thicken`, `smooth`, `fillet`. Region selectors: `box`, `z_range`, `plane`, `face_ids`, plus the `part` / `card_hash` seam. Schema: `schemas/change_request.v1.json`. Examples: `examples/change_requests/`.
 
 ## Flow
 

@@ -10,3 +10,5 @@ viewer/node_modules/
 bench_meshes/*.stl
 bench_meshes/results/*.json
 docs/_bench_tmp.3mf
+private-fixtures/
+private_fixtures/

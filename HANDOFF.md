@@ -42,6 +42,8 @@ Step 1 of the mesh edit layer lives under `src/agent_cad_library/point_change/`.
 uv run point-change apply input.stl request.json -o /tmp/out
 ```
 
+Booleans, offsets, and smoothing call manifold3d. OpenCascade fillet is not used on imported STL, because those meshes have no analytic edges. Original triangles outside the selection and band are restored after the kernel call. An op cache keyed by mesh hash, op, params, and selection skips unchanged steps when a variant history is replayed. Short change requests such as `{"op":"thicken","region":{"z_range":[10,20],"band":1},"by":0.4}` expand to schema v1. Schema version stays 1.
+
 **Viewer (this repo):** local mesh picker and change-request exporter. Build static assets once, then:
 
 ```bash
@@ -55,7 +57,7 @@ The browser loads STL/3MF through the same canonical face ids as the engine. Exp
 uv run point-change apply model.stl change_request.json -o /tmp/out
 ```
 
-Benchmarks: `uv run python scripts/run_viewer_benchmarks.py` (default **5** page-run medians; each run records **manual Playwright box-drag** `release_to_count_ms` alongside **bench** medians from `measureSelectionSamples` with `drainGpuIdle` = 1×`readPixels` only—no extra rAF—**before** orbit). JSON: `machine.arch`, `logical_cpus`, optional `host_note`, per-case `manual_release_to_count_ms` vs `release_to_count_ms_bench`. Mac GPU: `docs/mac_gpu_timing.md`. `runClientBenchmark` logs `bench_phase_log` (selection before orbit). Screenshots: `docs/viewer/`. Temp sessions under `/tmp/point-change-view-*` cleaned on exit. `switch_variant` → 404 for unknown ids.
+Benchmarks: `uv run python scripts/run_viewer_benchmarks.py` (default **5** page-run medians; each run records **Playwright box-drag** `release_to_count_ms` alongside **bench** medians). JSON: `machine.arch`, `logical_cpus`, optional `host_note`, per-case drag vs bench counts. Mac GPU: `docs/mac_gpu_timing.md`. `runClientBenchmark` logs `bench_phase_log` (selection before orbit) and reports `selection_programmatic` (scripted box, not a mouse drag) next to `selection_bench`. Screenshots: `docs/viewer/`. Temp sessions under `/tmp/point-change-view-*` cleaned on exit. `switch_variant` → 404 for unknown ids.
 
 **Next PR (part cards):** cached **part card** JSON per mesh (named regions such as `left_arm` / `tape_pad`). The v1 selection object already allows optional `part` and `card_hash`; `SelectionSpec.ensure_resolved()` will expand those to `face_ids` at apply time without breaking box or face-id requests.
 

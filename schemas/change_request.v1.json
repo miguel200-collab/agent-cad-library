@@ -57,7 +57,21 @@
     "source_file_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "op": {
       "type": "string",
-      "enum": ["cut_slab", "local_offset", "blend_smooth", "add_ring", "fillet_region", "mirror"]
+      "enum": ["cut_slab", "local_offset", "blend_smooth", "add_ring", "fillet_region", "mirror", "loft", "extrude", "boolean", "clip", "compose"]
+    },
+    "ops": {
+      "type": "array",
+      "description": "Optional sequence of generic ops. Old requests that only set op stay valid.",
+      "items": {
+        "type": "object",
+        "required": ["op"],
+        "properties": {
+          "op": { "type": "string" },
+          "params": { "type": "object" },
+          "selection": { "$ref": "#/$defs/Selection" }
+        },
+        "additionalProperties": true
+      }
     },
     "params": { "type": "object" },
     "selection": { "$ref": "#/$defs/Selection" },

@@ -1,32 +1,27 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from scripts.acceptance._util import compare_case
 
 
 def run(fixtures: Path) -> dict:
-    inp = fixtures / "shoehorn/shoehorn_v3/shoehorn_v3b.stl"
-    ref = fixtures / "shoehorn/shoehorn_v3/shoehorn_v3c.stl"
+    params_path = fixtures / "params.json"
+    if not params_path.exists():
+        return {"case": "smooth_neck", "iou": 0.0, "hausdorff_mm": 0.0, "passed": False}
+    spec = json.loads(params_path.read_text(encoding="utf-8")).get("smooth_neck")
+    if not spec:
+        return {"case": "smooth_neck", "iou": 0.0, "hausdorff_mm": 0.0, "passed": False}
+    inp = fixtures / spec["input"]
+    ref = fixtures / spec["reference"]
     if not inp.exists():
         return {"case": "smooth_neck", "iou": 0.0, "hausdorff_mm": 0.0, "passed": False}
-    change = {
-        "schema_version": 1,
-        "op": "blend_smooth",
-        "params": {
-            "recipe": "shoehorn_v3c",
-            "z0": -49.0,
-            "z1": -84.5,
-            "envelope_kmax": 4.0,
-        },
-        "selection": {"z_range": {"z_min": -84.5, "z_max": -49.0}, "transition_band_mm": 2.0},
-        "note": "shoehorn v3c neck blend",
-    }
     return compare_case(
         name="smooth_neck",
         input_stl=inp,
         reference_stl=ref,
-        change=change,
+        change=spec["change"],
         out_dir=fixtures / "_point_change_out/smooth_neck",
-        iou_min=0.95,
+        iou_min=float(spec.get("iou_min", 0.95)),
     )

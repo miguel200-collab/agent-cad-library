@@ -6,26 +6,41 @@ from __future__ import annotations
 import cProfile
 import io
 import json
+import os
 import pstats
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import numpy as np
 
+from agent_cad_library.point_change.mesh_geom import body_count_welded, is_watertight_welded
 from agent_cad_library.point_change.mesh_io import (
     mesh_to_canonical,
     pack_stl_binary,
     write_3mf_deterministic,
 )
+from agent_cad_library.point_change.op_cache import clear_cache
 from agent_cad_library.point_change.ops.registry import run_op
 from agent_cad_library.point_change.selection import SelectionSpec
+from agent_cad_library.point_change.unchanged import prove_unchanged_region
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from fixtures.mesh_generators import subdivided_sphere
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "docs" / "benchmarks_report.json"
+SEL = SelectionSpec(
+    axis_aligned_box=((-3.0, -3.0, 4.0), (3.0, 3.0, 11.0)),
+    transition_band_mm=1.0,
+)
+OPS = (
+    ("fillet_region", {"radius_mm": 0.4}),
+    ("local_offset", {"thickness_mm": 0.4}),
+    ("boolean", {"mode": "difference", "box": {"min": [-2, -2, 6], "max": [2, 2, 9]}}),
+    ("blend_smooth", {"refine_mm": 1.0}),
+)
 
 
 def _profile(fn) -> tuple[float, str]:
@@ -35,32 +50,35 @@ def _profile(fn) -> tuple[float, str]:
     fn()
     pr.disable()
     wall = time.perf_counter() - t0
-    s = io.StringIO()
-    pstats.Stats(pr, stream=s).sort_stats("cumulative").print_stats(15)
-    return wall, s.getvalue()
+    stream = io.StringIO()
+    pstats.Stats(pr, stream=stream).sort_stats("cumulative").print_stats(20)
+    return wall, stream.getvalue()
 
 
 def floor_microbenchmarks() -> dict:
-    m = subdivided_sphere(5000)
-    v, f = mesh_to_canonical(m)
+    mesh = subdivided_sphere(5000)
+    verts, faces = mesh_to_canonical(mesh)
 
     def stl_write():
-        pack_stl_binary(v, f)
+        pack_stl_binary(verts, faces)
 
     def threemf_write():
-        write_3mf_deterministic(v, f, OUT.parent / "_bench_tmp.3mf")
+        write_3mf_deterministic(verts, faces, OUT.parent / "_bench_tmp.3mf")
 
     def hash_read():
         import hashlib
 
-        hashlib.sha256(v.tobytes()).hexdigest()
+        hashlib.sha256(verts.tobytes()).hexdigest()
 
     import manifold3d as mf
 
-    man = mf.Manifold(mf.Mesh(vert_properties=v, tri_verts=f))
+    solid = mf.Manifold(mf.Mesh(vert_properties=verts, tri_verts=faces))
 
     def bool_union():
-        man + man.translate([1, 0, 0])
+        solid + solid.translate([1, 0, 0])
+
+    def sphere_offset():
+        solid.minkowski_sum(mf.Manifold.sphere(0.4, 16))
 
     rows = {}
     for name, fn in [
@@ -68,6 +86,7 @@ def floor_microbenchmarks() -> dict:
         ("3mf_write", threemf_write),
         ("sha256_verts", hash_read),
         ("manifold_union", bool_union),
+        ("manifold_minkowski", sphere_offset),
     ]:
         times = []
         for _ in range(3):
@@ -75,32 +94,66 @@ def floor_microbenchmarks() -> dict:
             fn()
             times.append(time.perf_counter() - t0)
         rows[name] = {"wall_s": round(float(np.median(times)), 4)}
+    tmp = OUT.parent / "_bench_tmp.3mf"
+    if tmp.exists():
+        tmp.unlink()
     return rows
 
 
+def _check(mesh, out, op: str) -> dict:
+    proof = prove_unchanged_region(mesh, out, SEL)
+    ok = bool(is_watertight_welded(out) and body_count_welded(out) == 1 and proof["passed"] and proof["triangles_checked"] > 0)
+    if not ok:
+        raise RuntimeError(f"{op} failed checks: watertight={is_watertight_welded(out)} bodies={body_count_welded(out)} proof={proof}")
+    return {
+        "watertight": True,
+        "bodies": 1,
+        "proof_triangles": int(proof["triangles_checked"]),
+        "out_faces": int(len(out.faces)),
+    }
+
+
 def main(quick: bool = False) -> int:
-    sizes = [10_000, 50_000] if quick else [10_000, 50_000, 200_000, 500_000]
+    cache = tempfile.mkdtemp(prefix="point-change-bench-")
+    os.environ["POINT_CHANGE_CACHE"] = cache
+    clear_cache()
+    # Icosphere subdivision jumps by 4. These requests land on 5120, 81920,
+    # 327680, and 1310720 faces. 500000 repeats 327680, so it is omitted.
+    sizes = [10_000, 50_000] if quick else [10_000, 50_000, 200_000, 2_000_000]
     op_table = []
     profiles = {}
     for target in sizes:
-        m = subdivided_sphere(target)
-        sel = SelectionSpec(
-            axis_aligned_box=((float(m.bounds[0, 0]), -5, float(m.bounds[0, 2])), (float(m.bounds[1, 0]), 5, float(m.bounds[1, 2]))),
-            transition_band_mm=1.0,
-        )
+        mesh = subdivided_sphere(target)
+        for op, params in OPS:
+            clear_cache()
 
-        def run_fillet():
-            run_op("fillet_region", m, {"radius_mm": 0.4, "iterations": 2}, sel)
+            def run_one(op=op, params=params, mesh=mesh):
+                return run_op(op, mesh, params, SEL)
 
-        wall, prof = _profile(run_fillet)
-        op_table.append({"triangles": len(m.faces), "op": "fillet_region", "wall_s": round(wall, 3)})
-        profiles[f"fillet_{len(m.faces)}"] = prof
+            t0 = time.perf_counter()
+            out, meta = run_one()
+            wall = time.perf_counter() - t0
+            checks = _check(mesh, out, op)
+            row = {
+                "triangles": int(len(mesh.faces)),
+                "op": op,
+                "wall_s": round(wall, 3),
+                "kernel": meta.get("kernel"),
+                **checks,
+            }
+            op_table.append(row)
+            print(f"{op} {len(mesh.faces)} {wall:.3f}s kernel={meta.get('kernel')}", flush=True)
+            if len(mesh.faces) >= 50_000 and op == "fillet_region" and (quick or target == 50_000):
+                clear_cache()
+                _wall, prof = _profile(lambda: run_op(op, mesh, params, SEL))
+                profiles[f"{op}_{len(mesh.faces)}"] = prof
 
     floors = floor_microbenchmarks()
     payload = {
         "op_wall_times": op_table,
         "floor_primitives": floors,
         "profiles": profiles,
+        "cache": "disabled by a fresh cache directory and clear_cache before each timed call",
         "note": "See docs/benchmarks.md for ceiling analysis",
     }
     OUT.parent.mkdir(exist_ok=True)
@@ -110,6 +163,4 @@ def main(quick: bool = False) -> int:
 
 
 if __name__ == "__main__":
-    import sys
-
     sys.exit(main("--quick" in sys.argv))

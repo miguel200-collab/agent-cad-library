@@ -7,15 +7,12 @@ import trimesh
 
 
 def symmetric_hausdorff(a: trimesh.Trimesh, b: trimesh.Trimesh, *, samples: int = 8000, seed: int = 0) -> float:
-    from scipy.spatial import cKDTree
-
+    """Symmetric Hausdorff distance from surface samples to the other mesh."""
     pa, _ = trimesh.sample.sample_surface(a, samples, seed=seed)
     pb, _ = trimesh.sample.sample_surface(b, samples, seed=seed + 1)
-    ta = cKDTree(pb)
-    tb = cKDTree(pa)
-    da, _ = ta.query(pa)
-    db, _ = tb.query(pb)
-    return float(max(da.max(), db.max()))
+    _ca, da, _ta = b.nearest.on_surface(pa)
+    _cb, db, _tb = a.nearest.on_surface(pb)
+    return float(max(float(da.max()), float(db.max())))
 
 
 def voxel_iou(a: trimesh.Trimesh, b: trimesh.Trimesh, *, pitch: float = 0.4) -> float:
@@ -28,7 +25,7 @@ def voxel_iou(a: trimesh.Trimesh, b: trimesh.Trimesh, *, pitch: float = 0.4) -> 
     try:
         va = va.fill()
         vb = vb.fill()
-    except Exception:
+    except ValueError:
         return 0.0
     # Align both voxel grids to shared origin
     shape = tuple(

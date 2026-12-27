@@ -21,7 +21,11 @@ def bottle_opener_like() -> trimesh.Trimesh:
     pad = trimesh.creation.box([60, 100, 8]).apply_translation([30, 50, 4])
     straight = trimesh.creation.box([50, 90, 20]).apply_translation([25, 45, 18])
     hook = trimesh.creation.box([40, 40, 12]).apply_translation([20, 70, 32])
-    return _union([pad, straight, hook])
+    mesh = _union([pad, straight, hook])
+    # Mid-edge vertices so a Z selection can move the straight section.
+    for _ in range(2):
+        mesh = mesh.subdivide()
+    return mesh
 
 
 def ring_opener_like() -> trimesh.Trimesh:
@@ -34,8 +38,8 @@ def ring_opener_like() -> trimesh.Trimesh:
 
 def shoehorn_like() -> trimesh.Trimesh:
     blade = trimesh.creation.box([40, 120, 4]).apply_translation([0, 40, 2])
-    loop = trimesh.creation.torus(major_radius=15, minor_radius=4).apply_translation([0, -10, 8])
-    tab = trimesh.creation.box([12, 20, 8]).apply_translation([0, 100, 4])
+    loop = trimesh.creation.torus(major_radius=12, minor_radius=4).apply_translation([0, -8, 2])
+    tab = trimesh.creation.box([12, 20, 8]).apply_translation([0, 96, 4])
     return _union([blade, loop, tab])
 
 

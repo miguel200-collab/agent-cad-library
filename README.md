@@ -14,7 +14,11 @@ See **SKILL.md** for the agent workflow and **HANDOFF.md** for integration detai
 
 ### Point-change mesh edits
 
-Local selection-based edits on STL/3MF with automatic checks, variant history, and Bambu-ready 3MF export:
+Local selection-based edits on STL/3MF with automatic checks, variant history, and Bambu-ready 3MF export.
+
+A short request is one line, for example `{"op":"thicken","region":{"z_range":[10,20],"band":1},"by":0.4}`. It expands to schema v1. Region selectors are `box`, `z_range`, `plane`, and `face_ids`. The `part` and `card_hash` fields stay accepted and unresolved until part cards exist. Examples are in `examples/change_requests/`.
+
+Booleans, offsets, fillets, clips, and default smoothing call manifold3d. OpenCascade is not used on imported STL, because those meshes have no analytic edges. After the kernel call, original triangles outside the selection and band are restored. An op cache skips a step when the mesh hash, op, params, and selection are unchanged.
 
 ```bash
 uv run point-change apply model.stl change.json -o /tmp/out
