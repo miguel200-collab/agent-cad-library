@@ -40,4 +40,12 @@ def run_op(
 ) -> tuple[trimesh.Trimesh, dict[str, Any]]:
     if op not in OP_REGISTRY:
         raise ValueError(f"Unknown op '{op}'. Choose from: {sorted(OP_REGISTRY)}")
-    return OP_REGISTRY[op](mesh, params, sel)
+    from agent_cad_library.point_change.op_cache import cache_key, lookup, store
+
+    key = cache_key(mesh, op, params, sel.to_dict())
+    cached = lookup(key)
+    if cached is not None:
+        return cached
+    out, meta = OP_REGISTRY[op](mesh, params, sel)
+    store(key, out, meta)
+    return out, meta

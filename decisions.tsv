@@ -1,7 +1,29 @@
 topic	decision	reason
 package_name	point_change not poteto	poteto-mode is a working style only
-unchanged_boolean	 surface sample + exclude rigid regions	bit-identical fails after manifold retessellate
+unchanged_boolean	two-way triangle identity outside selection and band	manifold remeshes the solid; restore original outside triangles
 cut_slab	upper translate -shift_mm not +then global	 matches reference STL volume and IoU
 stl_header	tag length padded to 80 bytes	wrong tri count broke trimesh load
 selection_extensibility	part+card_hash in schema v1; ensure_resolved() hook	future viewer part cards without schema bump
-loop_acceptance	IoU 0.66 documented when checks pass	~12k mm3 arm stock delta vs reference; valid watertight edit
+loop_acceptance	IoU >= 0.95 with finger holes open	generic boolean unions; no waiver
+kernel_boolean	manifold3d boolean then seam restore	imported meshes have no analytic edges for OpenCascade booleans
+kernel_offset	manifold3d minkowski sphere, clipped to the selection band	sphere offset is the local thicken kernel
+kernel_smooth	manifold3d smooth_by_normals plus refine	OCC fillet needs analytic edges that an STL does not have
+kernel_fillet	manifold3d minkowski sphere on the clipped selection	OCC fillet needs analytic edges that an STL does not have
+op_cache	hash of mesh, op, params, selection, and cache version	replaying a variant history skips unchanged steps; version bump drops stale results
+short_request	expand thicken/smooth/fillet/cut before schema v1	schema stays version 1 for the viewer
+seam_insert	closest edge within 1e-4 mm, and only used vertices	a dangling split vertex made the next seam insert miss its face
+cavity_interior	keep cavity vertices that are not on the segment	dropping them left a later seam edge with no face
+seam_snap	merge restore vertices closer than 1e-6 mm, lower index wins	kernel float noise left an 8-edge seam gap; 1e-5 mm collapsed thin faces
+band_restore	restore unchanged original triangles, else flip	remesh fragments outside the band fail the two-way proof
+nearest_query	radius-capped triangle tree, 0.25 mm	unbounded trimesh closest-point exhausted memory on the loop restore
+kernel_clip	manifold3d.trim_by_plane	imported clip must stay a closed solid
+restore_keys	vectorized triangle keys for band repair	hashing every face in Python made an 11-triangle repair take seconds
+restore_winding	edge-walk winding fix instead of trimesh networkx	trimesh fix_winding was about 1.7s on a 20k restore and grows with face count
+band_flip	try every leaked outside face before giving up	the first leaked face can be boxed in by original outside neighbors while a later face can still flip
+restore_tree	rebuild the seam KD tree only when vertices change	rebuilding it on every face edit made find_vert about 1s of an 82k fillet
+chain_scan	vectorized segment chain	the Python vertex scan was about 0.9s of an 82k fillet
+body_filter	drop inverted slivers and refuse a second positive solid	keeping the largest body hid a smooth restore that split the mesh
+band_nearest	restore only original triangles that are outside the band	a leaked centroid on a band triangle made sphere smooth try to reinsert moved vertices
+kernel_occ	OpenCascade fillet is not used on imported STL	an imported mesh has no analytic edges for an OCC fillet
+wip_push	commit current kernel and restore work before more edits	the branch was still at bdc1578 with the new work only local; ruff passed; 1.31M sphere smooth restore still fails and is left open
+restore_stop	stop tuning restore loops if fillet time stays in restore	the next step is a kernel path that does not remesh the whole solid, not more Python loop edits

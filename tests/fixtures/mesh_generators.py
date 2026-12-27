@@ -46,7 +46,8 @@ def shoehorn_like() -> trimesh.Trimesh:
 def subdivided_sphere(tri_target: int) -> trimesh.Trimesh:
     m = trimesh.creation.icosphere(subdivisions=2, radius=10.0)
     while len(m.faces) < tri_target:
-        m = m.subdivide()
-        if len(m.faces) > tri_target * 1.5:
-            break
+        nxt = m.subdivide()
+        if len(nxt.faces) > tri_target * 1.5 and len(m.faces) >= tri_target * 0.5:
+            return nxt if abs(len(nxt.faces) - tri_target) < abs(len(m.faces) - tri_target) else m
+        m = nxt
     return m

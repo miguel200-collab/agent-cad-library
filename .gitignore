@@ -7,3 +7,5 @@ dist/
 build/
 .venv/
 docs/_bench_tmp.3mf
+private-fixtures/
+private_fixtures/

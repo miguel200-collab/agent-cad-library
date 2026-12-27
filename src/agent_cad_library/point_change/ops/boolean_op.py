@@ -46,5 +46,5 @@ def op_boolean(
 ) -> tuple[trimesh.Trimesh, dict[str, Any]]:
     mode = str(params.get("mode", "difference"))
     tool = _tool_mesh(params)
-    out = boolean_preserve(mesh, tool, mode=mode)
-    return out, {"mode": mode}
+    out = boolean_preserve(mesh, tool, mode=mode, selection=sel)
+    return out, {"mode": mode, "kernel": "manifold3d.boolean"}

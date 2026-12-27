@@ -11,7 +11,10 @@ import trimesh
 from fixtures.mesh_generators import bottle_opener_like, ring_opener_like, shoehorn_like
 
 from agent_cad_library.point_change.apply import apply_change
-from agent_cad_library.point_change.change_request import validate_change_request
+from agent_cad_library.point_change.change_request import (
+    expand_change_request,
+    validate_change_request,
+)
 from agent_cad_library.point_change.checks import _overhang_report
 from agent_cad_library.point_change.mesh_geom import (
     body_count_welded,
@@ -20,6 +23,7 @@ from agent_cad_library.point_change.mesh_geom import (
     weld_mesh,
 )
 from agent_cad_library.point_change.mesh_io import file_sha256, load_mesh
+from agent_cad_library.point_change.op_cache import STATS, clear_cache
 from agent_cad_library.point_change.ops.registry import OP_REGISTRY, run_op
 from agent_cad_library.point_change.selection import PartCardSelectionError, SelectionSpec
 from agent_cad_library.point_change.unchanged import prove_unchanged_region
@@ -255,4 +259,156 @@ def test_check_report_and_preview_exist(tmp_path: Path):
 
 
 def test_registry_covers_generic_ops():
-    assert set(OP_CASES) <= set(OP_REGISTRY)
+    assert set(OP_CASES) | {"clip"} <= set(OP_REGISTRY)
+
+
+def test_sphere_kernel_smooth_keeps_the_band_seam():
+    from fixtures.mesh_generators import subdivided_sphere
+
+    mesh = weld_mesh(subdivided_sphere(5000))
+    sel = SelectionSpec(axis_aligned_box=((-3, -3, 4), (3, 3, 11)), transition_band_mm=1.0)
+    out, meta = run_op("blend_smooth", mesh, {"refine_mm": 1.0}, sel)
+    out = weld_mesh(out)
+    assert meta["kernel"] == "manifold3d.smooth_by_normals"
+    assert is_watertight_welded(out)
+    assert body_count_welded(out) == 1
+    proof = prove_unchanged_region(mesh, out, sel)
+    assert proof["triangles_checked"] > 0
+    assert proof["passed"]
+
+
+def test_kernel_smooth_drops_an_inverted_clip_sliver():
+    mesh = weld_mesh(bottle_opener_like())
+    sel = SelectionSpec(z_range=(10, 20), transition_band_mm=1.0)
+    out, meta = run_op("blend_smooth", mesh, {"refine_mm": 1.0}, sel)
+    out = weld_mesh(out)
+    assert meta["kernel"] == "manifold3d.smooth_by_normals"
+    assert is_watertight_welded(out)
+    assert body_count_welded(out) == 1
+    assert signed_volume_mm3(out) > 0
+    proof = prove_unchanged_region(mesh, out, sel)
+    assert proof["triangles_checked"] > 0
+    assert proof["passed"]
+
+
+def test_restore_rejects_a_second_solid():
+    from agent_cad_library.point_change.seam_restore import restore_kernel_mesh
+
+    left = trimesh.creation.box(extents=(4.0, 4.0, 4.0))
+    right = trimesh.creation.box(extents=(3.0, 3.0, 3.0))
+    right.apply_translation((10.0, 0.0, 0.0))
+    both = weld_mesh(trimesh.util.concatenate([left, right]))
+    kept = np.zeros(len(both.faces), dtype=bool)
+    with pytest.raises(RuntimeError, match="split into"):
+        restore_kernel_mesh(both, both, kept, None)
+
+
+def test_sphere_fillet_restores_a_seam_vertex_inside_the_cavity():
+    from fixtures.mesh_generators import subdivided_sphere
+
+    mesh = weld_mesh(subdivided_sphere(20000))
+    sel = SelectionSpec(axis_aligned_box=((-3, -3, 4), (3, 3, 11)), transition_band_mm=1.0)
+    out, _meta = run_op("fillet_region", mesh, {"radius_mm": 0.4}, sel)
+    out = weld_mesh(out)
+    assert is_watertight_welded(out)
+    assert body_count_welded(out) == 1
+    proof = prove_unchanged_region(mesh, out, sel)
+    assert proof["triangles_checked"] > 0
+    assert proof["passed"]
+
+
+def test_clip_caps_the_cut_and_keeps_the_far_side():
+    mesh = weld_mesh(bottle_opener_like())
+    # Discarded triangles sit below z=20. The kept top must stay bit-identical
+    # outside that selection and its band.
+    sel = SelectionSpec(z_range=(-1, 20), transition_band_mm=1.0)
+    out, meta = run_op("clip", mesh, {"origin": [0, 0, 20], "normal": [0, 0, 1]}, sel)
+    out = weld_mesh(out)
+    assert meta["kernel"] == "manifold3d.trim_by_plane"
+    assert is_watertight_welded(out)
+    assert body_count_welded(out) == 1
+    assert out.is_winding_consistent
+    assert abs(signed_volume_mm3(out)) < abs(signed_volume_mm3(mesh))
+    proof = prove_unchanged_region(mesh, out, sel)
+    assert proof["triangles_checked"] > 0
+    assert proof["passed"]
+
+
+def test_seam_insert_uses_closest_edge_not_first_nearby_edge():
+    from agent_cad_library.point_change.seam_restore import _Patch
+
+    # The point lies in face (0, 1, 2), 1e-6 mm from edge 0-1. The decoy edge
+    # 3-4 is 2e-4 mm away. Snapping to the first edge within 0.002 mm misses vertex 2.
+    verts = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [6.0, 5.0, 0.0],
+            [-0.0002, 0.0, 0.0],
+            [-0.0002, 10.0, 0.0],
+            [-4.0, 5.0, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    faces = np.array([[3, 4, 5], [0, 1, 2]], dtype=np.int64)
+    patch = _Patch(verts, faces)
+    point = np.array([1e-6, 5.0, 0.0])
+    idx = patch.insert_point(point)
+    assert idx is not None
+    incident = [face for face in patch.f if idx in face]
+    assert any(2 in face for face in incident)
+
+
+def test_short_change_request_expands_and_keeps_part_seam():
+    short = {
+        "op": "thicken",
+        "region": {"z_range": [10, 20], "band": 1.0},
+        "by": 0.4,
+    }
+    expanded = expand_change_request(short)
+    validate_change_request(expanded)
+    assert expanded["op"] == "local_offset"
+    assert expanded["params"]["thickness_mm"] == 0.4
+    assert expanded["selection"]["z_range"] == {"z_min": 10, "z_max": 20}
+    part = {
+        "schema_version": 1,
+        "op": "mirror",
+        "params": {},
+        "selection": {"part": "left_arm", "card_hash": "a" * 64},
+    }
+    validate_change_request(part)
+    sel = SelectionSpec.from_dict(part["selection"])
+    assert sel.part_name == "left_arm"
+    with pytest.raises(PartCardSelectionError):
+        sel.ensure_resolved()
+
+
+def test_op_cache_skips_recompute_and_replay_stays_identical(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("POINT_CHANGE_CACHE", str(tmp_path / "cache"))
+    clear_cache()
+    mesh = weld_mesh(bottle_opener_like())
+    sel = SelectionSpec(z_range=(10, 20), transition_band_mm=1.0)
+    params = {"thickness_mm": 0.4}
+    first, _meta = run_op("local_offset", mesh, params, sel)
+    assert STATS["computes"] == 1
+    second, _meta2 = run_op("local_offset", mesh, params, sel)
+    assert STATS["hits"] == 1
+    assert STATS["computes"] == 1
+    assert np.array_equal(np.asarray(first.faces), np.asarray(second.faces))
+    assert np.allclose(np.asarray(first.vertices), np.asarray(second.vertices))
+
+    stl = tmp_path / "root.stl"
+    bottle_opener_like().export(stl)
+    store = VariantStore(tmp_path / "variants")
+    change = {
+        "op": "thicken",
+        "region": {"z_range": [10, 20], "band": 1.0},
+        "by": 0.4,
+    }
+    out = apply_change(stl, change, tmp_path / "out", variant_store=store, align_bed=True)
+    assert out["report_data"]["passed"]
+    computes_before = STATS["computes"]
+    replayed = store.replay(out["variant_id"], tmp_out=tmp_path / "replay", mesh_loader=lambda _h: stl)
+    assert replayed == (tmp_path / "out" / "out.stl").read_bytes()
+    assert STATS["computes"] == computes_before
+    assert STATS["hits"] >= 2

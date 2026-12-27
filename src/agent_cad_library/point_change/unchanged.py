@@ -24,8 +24,19 @@ def _tri_key(tri: np.ndarray) -> bytes:
     return t[order].tobytes()
 
 
+def soup_keys(soup: np.ndarray) -> list[bytes]:
+    """Bit-identical triangle keys. Same order as `_tri_key`, built in one pass."""
+    tris = np.asarray(soup, dtype=np.float32)
+    if tris.size == 0:
+        return []
+    order = np.lexsort((tris[:, :, 2], tris[:, :, 1], tris[:, :, 0]), axis=1)
+    ordered = np.take_along_axis(tris, order[:, :, None], axis=1)
+    flat = np.ascontiguousarray(ordered.reshape(len(ordered), 9))
+    return [flat[i].tobytes() for i in range(len(flat))]
+
+
 def _keys_from_soup(soup: np.ndarray) -> list[bytes]:
-    return [_tri_key(tri) for tri in soup]
+    return soup_keys(soup)
 
 
 def _strict_mask_from_soup(soup: np.ndarray, sel: SelectionSpec) -> np.ndarray:

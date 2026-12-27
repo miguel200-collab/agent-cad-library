@@ -21,7 +21,7 @@ def op_extrude(
     z1 = float(params["z1"])
     solid = extrude_polygon_z(poly, z0, z1, n=int(params.get("samples", 128)))
     if params.get("union", True):
-        out = boolean_preserve(mesh, solid, mode="union")
+        out = boolean_preserve(mesh, solid, mode="union", selection=sel)
     else:
         out = solid
     return out, {"z0": z0, "z1": z1, "union": bool(params.get("union", True))}

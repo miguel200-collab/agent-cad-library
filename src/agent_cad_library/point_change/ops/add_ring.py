@@ -65,5 +65,5 @@ def op_add_ring(
     else:
         band = _torus(params)
         kind = "torus"
-    out = boolean_preserve(mesh, band, mode="union")
+    out = boolean_preserve(mesh, band, mode="union", selection=sel)
     return out, {"kind": kind, "selection": sel.to_dict()}

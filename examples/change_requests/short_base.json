@@ -1,0 +1,1 @@
+{"op":"cut","region":{"z_range":[6,14],"band":1},"keep_below_z":6,"keep_above_z":14,"shift_mm":8}

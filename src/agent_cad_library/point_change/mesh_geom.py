@@ -8,6 +8,62 @@ import numpy as np
 import trimesh
 
 
+def nearest_on_surface(mesh: trimesh.Trimesh, points: np.ndarray, *, radius: float = 0.25):
+    """Closest point within radius. Farther points return radius+1 and triangle -1.
+
+    trimesh's unbounded query grows the search box to the nearest vertex. On a
+    dense mesh that pulls huge candidate sets for points that sit off the kept
+    surface, which exhausted memory on the loop-arm restore. Restore only needs
+    to know whether a point is within a few tenths of a millimetre.
+    """
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    closest = pts.copy()
+    dist = np.full(len(pts), float(radius) + 1.0, dtype=np.float64)
+    tri_id = np.full(len(pts), -1, dtype=np.int64)
+    if len(pts) == 0 or len(mesh.faces) == 0:
+        return closest, dist, tri_id
+    tree = mesh.triangles_tree
+    tris = np.asarray(mesh.triangles, dtype=np.float64)
+    ids, counts = tree.intersection_v(pts - radius, pts + radius)
+    ids = np.asarray(ids, dtype=np.int64)
+    counts = np.asarray(counts, dtype=np.int64)
+    # Batch closest-point queries. A Python call per point dominated restore on
+    # large meshes, and an unbounded search exhausted memory.
+    owners = []
+    faces = []
+    start = 0
+    for i, count in enumerate(counts):
+        count = int(count)
+        if count:
+            chosen = ids[start : start + count]
+            owners.append(np.full(count, i, dtype=np.int64))
+            faces.append(chosen)
+        start += count
+    if owners:
+        owner = np.concatenate(owners)
+        face_ids = np.concatenate(faces)
+        hits = np.empty((len(owner), 3), dtype=np.float64)
+        delta = np.empty(len(owner), dtype=np.float64)
+        chunk = 100_000
+        for start in range(0, len(owner), chunk):
+            stop = min(start + chunk, len(owner))
+            hits[start:stop] = trimesh.triangles.closest_point(
+                tris[face_ids[start:stop]], pts[owner[start:stop]]
+            )
+            delta[start:stop] = np.linalg.norm(hits[start:stop] - pts[owner[start:stop]], axis=1)
+        order = np.lexsort((delta, owner))
+        ranked = owner[order]
+        first = np.ones(len(order), dtype=bool)
+        first[1:] = ranked[1:] != ranked[:-1]
+        best = order[first]
+        keep = delta[best] <= radius
+        chosen = best[keep]
+        dist[owner[chosen]] = delta[chosen]
+        tri_id[owner[chosen]] = face_ids[chosen]
+        closest[owner[chosen]] = hits[chosen]
+    return closest, dist, tri_id
+
+
 def weld_mesh(tm: trimesh.Trimesh) -> trimesh.Trimesh:
     """Weld coincident vertices. Same definition is used for volume and watertight checks."""
     out = tm.copy()
@@ -286,12 +342,12 @@ def boolean_preserve(
     *,
     mode: str = "union",
     pad_mm: float = 1.0,
+    selection=None,
 ) -> trimesh.Trimesh:
-    """Boolean that keeps original triangles whose boxes miss the tool."""
-    del pad_mm
-    from agent_cad_library.point_change.boolean_local import local_boolean
+    """Manifold boolean, then restore original triangles outside the selection."""
+    from agent_cad_library.point_change.boolean_hybrid import hybrid_boolean
 
-    return local_boolean(base, tool, mode=mode)
+    return hybrid_boolean(base, tool, mode=mode, selection=selection, pad_mm=pad_mm)
 
 
 def _orient_new_faces(mesh: trimesh.Trimesh, n_fixed: int) -> trimesh.Trimesh:
