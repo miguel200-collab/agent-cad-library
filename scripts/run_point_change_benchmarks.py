@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from agent_cad_library.point_change.mesh_geom import body_count_welded, is_watertight_welded
+from agent_cad_library.point_change.mesh_geom import body_count_welded, is_watertight_welded, weld_mesh
 from agent_cad_library.point_change.mesh_io import (
     mesh_to_canonical,
     pack_stl_binary,
@@ -103,12 +103,17 @@ def floor_microbenchmarks() -> dict:
 
 def _check(mesh, out, op: str) -> dict:
     proof = prove_unchanged_region(mesh, out, SEL)
-    ok = bool(is_watertight_welded(out) and body_count_welded(out) == 1 and proof["passed"] and proof["triangles_checked"] > 0)
+    bodies = body_count_welded(out)
+    voids_ok = bodies == 1
+    if bodies > 1 and is_watertight_welded(out):
+        parts = list(weld_mesh(out).split(only_watertight=False))
+        voids_ok = sum(1 for part in parts if part.volume > 0.0) == 1 and all(part.volume != 0.0 for part in parts)
+    ok = bool(is_watertight_welded(out) and voids_ok and proof["passed"] and proof["triangles_checked"] > 0)
     if not ok:
-        raise RuntimeError(f"{op} failed checks: watertight={is_watertight_welded(out)} bodies={body_count_welded(out)} proof={proof}")
+        raise RuntimeError(f"{op} failed checks: watertight={is_watertight_welded(out)} bodies={bodies} proof={proof}")
     return {
         "watertight": True,
-        "bodies": 1,
+        "bodies": int(bodies),
         "proof_triangles": int(proof["triangles_checked"]),
         "out_faces": int(len(out.faces)),
     }

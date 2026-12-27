@@ -48,6 +48,25 @@ def hybrid_boolean(
     pad_mm: float = 1.0,
 ) -> trimesh.Trimesh:
     """Manifold boolean, then put back original triangles outside the editable region."""
+    if selection is not None and not selection.is_empty():
+        from agent_cad_library.point_change.local_edit import run_local_kernel
+
+        tool_m = to_manifold(weld_mesh(tool))
+
+        def edit_piece(piece, box):
+            if mode == "union":
+                edited = piece + tool_m
+            elif mode == "difference":
+                edited = piece - tool_m
+            elif mode == "intersection":
+                edited = piece ^ tool_m
+            else:
+                raise ValueError(f"unknown boolean mode '{mode}'")
+            if box is not None:
+                edited = edited ^ box
+            return edited
+
+        return run_local_kernel(base, selection, edit_piece)
     result = _manifold_boolean(weld_mesh(base), weld_mesh(tool), mode)
     return restore_outside(base, result, selection, pad_mm=pad_mm, tool=tool)
 

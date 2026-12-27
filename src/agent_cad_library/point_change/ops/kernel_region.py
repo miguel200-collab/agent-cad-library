@@ -64,13 +64,17 @@ def offset_selection(
     """Grow the clipped selection by a sphere and union it back."""
     if radius_mm <= 0:
         raise ValueError("offset radius must be positive")
-    piece, mn, mx = clip_selection(mesh, sel)
+    from agent_cad_library.point_change.local_edit import run_local_kernel
+
     sphere = mf.Manifold.sphere(float(radius_mm), 16)
-    grown = to_manifold(piece).minkowski_sum(sphere)
-    # Keep the offset inside the selection band so outside triangles stay put.
-    grown = grown ^ _box_solid(mn, mx)
-    kernel = weld_mesh(from_manifold(to_manifold(weld_mesh(mesh)) + grown))
-    return restore_outside(mesh, kernel, sel)
+
+    def edit_piece(piece, box):
+        grown = piece.minkowski_sum(sphere)
+        if box is not None:
+            grown = grown ^ box
+        return grown
+
+    return run_local_kernel(mesh, sel, edit_piece)
 
 
 def smooth_selection(
@@ -80,11 +84,12 @@ def smooth_selection(
     refine_mm: float,
 ) -> trimesh.Trimesh:
     """Smooth the clipped selection with manifold normals, then union it back."""
-    piece, mn, mx = clip_selection(mesh, sel)
-    smoothed = to_manifold(piece).smooth_by_normals().refine_to_length(float(refine_mm))
-    # Keep the smoothed piece inside the clip so the join stays in the band.
-    smoothed = smoothed ^ _box_solid(mn, mx)
-    base = to_manifold(weld_mesh(mesh))
-    trimmed = base - _box_solid(mn, mx)
-    kernel = weld_mesh(from_manifold(trimmed + smoothed))
-    return restore_outside(mesh, kernel, sel)
+    from agent_cad_library.point_change.local_edit import run_local_kernel
+
+    def edit_piece(piece, box):
+        smoothed = piece.smooth_by_normals().refine_to_length(float(refine_mm))
+        if box is not None:
+            smoothed = smoothed ^ box
+        return smoothed
+
+    return run_local_kernel(mesh, sel, edit_piece)

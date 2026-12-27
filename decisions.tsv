@@ -30,4 +30,4 @@ restore_stop	stop tuning restore loops if fillet time stays in restore	the next 
 cavity_boundary	constrained delaunay, then split in the interior vertices	unconstrained delaunay dropped cavity boundary edges and opened the 1.31M sphere smooth seam
 ceiling_restore	leave the restore loops and keep the manifold fillet	a cold 81920-face fillet spent 12.059s of 13.207s in restore_outside; the fillet already calls manifold3d.minkowski_sum
 acceptance_rerun	rerun the five private cases after the cavity fix	all five passed; IoU stayed at or above 0.974
-before_timing	time bdc1578 vertex ops on the current spheres	one run each; the old path moves vertices and does not rebuild a solid
+before_timing	time bdc1578 vertex ops on the current spheres	one run each; the old path moves vertices and does not rebuild a solidlocal_kernel	run manifold on the clipped patch and copy strict-outside faces by index	whole-mesh restore spent 12.059s of a 13.207s fillet; the local path keeps the 81920-face engine tests passing
