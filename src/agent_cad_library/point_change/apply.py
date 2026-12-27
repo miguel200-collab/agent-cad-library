@@ -73,6 +73,7 @@ def apply_change(
     step_input_soup = source_soup
     for step in _steps(change):
         sel = SelectionSpec.from_dict(step.get("selection", change.get("selection"))).ensure_resolved()
+        sel = sel.resolve_face_ids(current)
         last_sel = sel
         current, meta = run_op(step["op"], current, step.get("params", {}), sel)
         current = weld_mesh(current)

@@ -47,13 +47,51 @@ def _box_solid(mn: np.ndarray, mx: np.ndarray):
     return mf.Manifold.cube(size).translate(mn.astype(np.float64))
 
 
-def clip_selection(mesh: trimesh.Trimesh, sel: SelectionSpec) -> tuple[trimesh.Trimesh, np.ndarray, np.ndarray]:
+def _face_ids_clip_solid(mesh: trimesh.Trimesh, sel: SelectionSpec):
+    """Solid covering selected triangles expanded by the transition band."""
+    band = max(float(sel.transition_band_mm), 1e-3)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    if sel.face_triangles:
+        tris = [np.asarray(tri, dtype=np.float64) for tri in sel.face_triangles]
+    else:
+        ids = [int(i) for i in sel.face_ids if 0 <= int(i) < len(faces)]
+        tris = [verts[faces[i]] for i in ids]
+    if not tris:
+        raise ValueError("selection clip box is empty")
+    sphere = mf.Manifold.sphere(band, 12)
+    tool = None
+    for tri in tris:
+        hull = None
+        for pt in tri:
+            piece = sphere.translate(np.asarray(pt, dtype=np.float64))
+            hull = piece if hull is None else hull + piece
+        hull = hull.hull()
+        tool = hull if tool is None else tool + hull
+    return tool
+
+
+def selection_clip_solid(mesh: trimesh.Trimesh, sel: SelectionSpec):
+    """Clip volume for a selection. face_ids use a triangle band, not a loose AABB."""
+    geometric = (
+        sel.axis_aligned_box is not None
+        or sel.oriented_box is not None
+        or sel.plane is not None
+        or sel.z_range is not None
+    )
+    if sel.face_ids and not geometric:
+        return _face_ids_clip_solid(mesh, sel)
     mn, mx = selection_clip_box(mesh, sel)
+    return _box_solid(mn, mx)
+
+
+def clip_selection(mesh: trimesh.Trimesh, sel: SelectionSpec):
+    tool = selection_clip_solid(mesh, sel)
     solid = to_manifold(weld_mesh(mesh))
-    piece = solid ^ _box_solid(mn, mx)
+    piece = solid ^ tool
     if piece.is_empty():
         raise RuntimeError("selection clip produced an empty solid")
-    return weld_mesh(from_manifold(piece)), mn, mx
+    return weld_mesh(from_manifold(piece)), tool
 
 
 def offset_selection(
@@ -64,11 +102,11 @@ def offset_selection(
     """Grow the clipped selection by a sphere and union it back."""
     if radius_mm <= 0:
         raise ValueError("offset radius must be positive")
-    piece, mn, mx = clip_selection(mesh, sel)
+    piece, tool = clip_selection(mesh, sel)
     sphere = mf.Manifold.sphere(float(radius_mm), 16)
     grown = to_manifold(piece).minkowski_sum(sphere)
     # Keep the offset inside the selection band so outside triangles stay put.
-    grown = grown ^ _box_solid(mn, mx)
+    grown = grown ^ tool
     kernel = weld_mesh(from_manifold(to_manifold(weld_mesh(mesh)) + grown))
     return restore_outside(mesh, kernel, sel)
 
@@ -80,11 +118,11 @@ def smooth_selection(
     refine_mm: float,
 ) -> trimesh.Trimesh:
     """Smooth the clipped selection with manifold normals, then union it back."""
-    piece, mn, mx = clip_selection(mesh, sel)
+    piece, tool = clip_selection(mesh, sel)
     smoothed = to_manifold(piece).smooth_by_normals().refine_to_length(float(refine_mm))
     # Keep the smoothed piece inside the clip so the join stays in the band.
-    smoothed = smoothed ^ _box_solid(mn, mx)
+    smoothed = smoothed ^ tool
     base = to_manifold(weld_mesh(mesh))
-    trimmed = base - _box_solid(mn, mx)
+    trimmed = base - tool
     kernel = weld_mesh(from_manifold(trimmed + smoothed))
     return restore_outside(mesh, kernel, sel)

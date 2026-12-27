@@ -54,6 +54,8 @@ scene.add(dir);
 let mesh = null;
 let ghostMesh = null;
 let idPickMesh = null;
+let idPickTarget = null;
+let idPickPixels = null;
 const idPickScene = new THREE.Scene();
 const idPickMaterial = new THREE.ShaderMaterial({
   vertexShader: `
@@ -128,23 +130,25 @@ function gpuFacesInScreenBox(x0, y0, x1, y1, frontOnly = true) {
   const dpr = renderer.getPixelRatio();
   const fullW = Math.floor(rect.width * dpr);
   const fullH = Math.floor(rect.height * dpr);
-  const rt = new THREE.WebGLRenderTarget(w, h);
+  if (!idPickTarget || idPickTarget.width !== w || idPickTarget.height !== h) {
+    if (idPickTarget) idPickTarget.dispose();
+    idPickTarget = new THREE.WebGLRenderTarget(w, h);
+    idPickPixels = new Uint8Array(w * h * 4);
+  }
   const oldTarget = renderer.getRenderTarget();
   camera.setViewOffset(fullW, fullH, Math.floor(minX * dpr), Math.floor(minY * dpr), Math.ceil(w * dpr), Math.ceil(h * dpr));
   camera.updateProjectionMatrix();
-  renderer.setRenderTarget(rt);
+  renderer.setRenderTarget(idPickTarget);
   renderer.clear();
   renderer.render(idPickScene, camera);
-  const pixels = new Uint8Array(w * h * 4);
-  renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels);
+  renderer.readRenderTargetPixels(idPickTarget, 0, 0, w, h, idPickPixels);
   renderer.setRenderTarget(oldTarget);
   camera.clearViewOffset();
   camera.updateProjectionMatrix();
-  rt.dispose();
   const ids = new Set();
   for (let i = 0; i < w * h; i++) {
     const o = i * 4;
-    const id = pixels[o] + pixels[o + 1] * 256 + pixels[o + 2] * 65536 - 1;
+    const id = idPickPixels[o] + idPickPixels[o + 1] * 256 + idPickPixels[o + 2] * 65536 - 1;
     if (id >= 0 && id < faceCount) ids.add(id);
   }
   return Array.from(ids);
@@ -727,6 +731,7 @@ async function boot() {
   await reloadMeshFromServer();
   await refreshVariants();
   resize();
+  warmupGpuPick();
   window.__viewerReady = true;
   if (window.__benchmarkHooks) window.__benchmarkHooks.onReady();
   const bench = new URLSearchParams(window.location.search).get("bench");
@@ -747,6 +752,19 @@ function drainGpuIdle() {
   }
 }
 
+/** Flush pending highlight uploads so the next pick's readPixels is not stalled. */
+function settleSelectionGpu() {
+  renderer.render(scene, camera);
+  drainGpuIdle();
+}
+
+function warmupGpuPick() {
+  if (!idPickMesh || faceCount <= (window.__gpuBoxThreshold ?? 50_000)) return;
+  const rect = canvas.getBoundingClientRect();
+  gpuFacesInScreenBox(rect.left + 40, rect.top + 40, rect.right - 40, rect.bottom - 40, true);
+  settleSelectionGpu();
+}
+
 function benchLogPhase(name) {
   if (!window.__benchPhaseLog) window.__benchPhaseLog = [];
   window.__benchPhaseLog.push(name);
@@ -758,11 +776,12 @@ function medianOf(nums) {
   return s[Math.floor(s.length / 2)];
 }
 
-async function measureManualDragSamples(sampleCount = 5) {
+async function measureProgrammaticSamples(sampleCount = 5) {
   const counts = [];
   const paints = [];
   for (let i = 0; i < sampleCount; i++) {
     setSelectedFaces([], "replace");
+    settleSelectionGpu();
     await runBoxSelectBenchmarkSample();
     counts.push(window.__lastReleaseToCountMs || 0);
     paints.push(window.__lastReleaseToPaintMs || 0);
@@ -780,8 +799,8 @@ async function measureSelectionSamples(sampleCount = 5) {
   const computes = [];
   const highlights = [];
   for (let i = 0; i < sampleCount; i++) {
-    drainGpuIdle();
     setSelectedFaces([], "replace");
+    settleSelectionGpu();
     await runBoxSelectBenchmarkSample();
     counts.push(window.__lastReleaseToCountMs || 0);
     paints.push(window.__lastReleaseToPaintMs || 0);
@@ -823,9 +842,10 @@ async function runClientBenchmark(options = {}) {
   const selectionBeforeOrbit = options.selectionBeforeOrbit !== false;
   window.__benchPhaseLog = [];
   window.__skipWallHover = true;
-  benchLogPhase("manual_drag_samples_start");
-  const selectionManualDrag = await measureManualDragSamples(5);
-  benchLogPhase("manual_drag_samples_end");
+  warmupGpuPick();
+  benchLogPhase("programmatic_samples_start");
+  const selectionProgrammatic = await measureProgrammaticSamples(5);
+  benchLogPhase("programmatic_samples_end");
   let selectionBench;
   let orbitMed = 0;
   const runOrbitLoop = () => {
@@ -871,7 +891,7 @@ async function runClientBenchmark(options = {}) {
     })(),
     load: { ...(window.__profile || {}) },
     bench_phase_log: [...window.__benchPhaseLog],
-    selection_manual_drag: selectionManualDrag,
+    selection_programmatic: selectionProgrammatic,
     selection_bench: selectionBench,
     selection: selectionBench,
     hover_pick_ms: window.__lastHoverPickMs || 0,
@@ -892,7 +912,9 @@ async function runClientBenchmark(options = {}) {
 window.runClientBenchmark = runClientBenchmark;
 window.drainGpuIdle = drainGpuIdle;
 window.measureSelectionSamples = measureSelectionSamples;
-window.measureManualDragSamples = measureManualDragSamples;
+window.measureProgrammaticSamples = measureProgrammaticSamples;
+window.settleSelectionGpu = settleSelectionGpu;
+window.warmupGpuPick = warmupGpuPick;
 window.runBoxSelectBenchmarkSample = runBoxSelectBenchmarkSample;
 window.benchLogPhase = benchLogPhase;
 

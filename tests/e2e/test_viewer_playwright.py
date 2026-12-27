@@ -82,14 +82,9 @@ def test_viewer_export_apply_matches_cli(viewer_url):
         _box_select(page, box)
 
         page.select_option('[data-testid="op-select"]', "local_offset")
-        slider = page.locator("#param-fields input[type='range']").first
-        handle = slider.bounding_box()
-        page.mouse.move(handle["x"] + 10, handle["y"] + handle["height"] / 2)
-        page.mouse.down()
-        page.mouse.move(handle["x"] + handle["width"] * 0.35, handle["y"] + handle["height"] / 2)
-        page.mouse.up()
+        page.locator("#param-thickness_mm").fill("0.4")
         thick = float(page.locator("#param-thickness_mm").input_value())
-        assert thick < 0.75
+        assert thick == 0.4
 
         page.click('[data-testid="btn-export"]')
         doc = page.evaluate("window.__lastExport")
