@@ -88,12 +88,16 @@ def run_case(label: str, tris: int, port: int, *, near: bool, quick: bool) -> di
                 page.mouse.down()
                 page.mouse.move(x1, y1)
                 page.mouse.up()
-                page.wait_for_timeout(80)
+                page.wait_for_function(
+                    "() => (window.__lastReleaseToPaintMs || 0) > 0",
+                    timeout=120_000,
+                )
                 sel = page.evaluate(
                     """() => ({
                       compute: window.__lastBoxSelectComputeMs || 0,
                       highlight: window.__lastSelectionHighlightMs || 0,
-                      visible: window.__lastSelectionVisibleMs || window.__lastBoxSelectMs || 0,
+                      release_to_count_ms: window.__lastReleaseToCountMs || 0,
+                      release_to_paint_ms: window.__lastReleaseToPaintMs || 0,
                     })"""
                 )
 
@@ -138,7 +142,8 @@ def run_case(label: str, tris: int, port: int, *, near: bool, quick: bool) -> di
         "first_frame_ms": profile.get("firstFrameMs", 0),
         "selection_compute_ms": round(float(sel["compute"]), 2),
         "selection_highlight_ms": round(float(sel["highlight"]), 2),
-        "selection_visible_ms": round(float(sel["visible"]), 2),
+        "release_to_count_ms": round(float(sel["release_to_count_ms"]), 2),
+        "release_to_paint_ms": round(float(sel["release_to_paint_ms"]), 2),
         "hover_pick_median_ms": round(float(hover_med), 3),
         "orbit_frame_median_ms": round(float(orbit_med), 2),
     }

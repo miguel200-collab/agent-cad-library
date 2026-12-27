@@ -361,7 +361,7 @@ canvas.addEventListener("pointerup", async (ev) => {
     const dx = Math.abs(boxDrag.x1 - boxDrag.x0);
     const dy = Math.abs(boxDrag.y1 - boxDrag.y0);
     if (dx > 4 && dy > 4) {
-      const t0 = performance.now();
+      const releaseT0 = performance.now();
       const faces = await facesInScreenBoxAsync(
         boxDrag.x0,
         boxDrag.y0,
@@ -369,12 +369,17 @@ canvas.addEventListener("pointerup", async (ev) => {
         boxDrag.y1,
         frontOnly,
       );
-      window.__lastBoxSelectComputeMs = performance.now() - t0;
-      const tVis = performance.now();
+      window.__lastBoxSelectComputeMs = performance.now() - releaseT0;
       setSelectedFaces(faces, "replace");
-      window.__lastSelectionVisibleMs = performance.now() - tVis + (window.__lastSelectionHighlightMs || 0);
-      window.__lastBoxSelectMs =
-        (window.__lastBoxSelectComputeMs || 0) + (window.__lastSelectionHighlightMs || 0);
+      window.__lastReleaseToCountMs = performance.now() - releaseT0;
+      await new Promise((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            window.__lastReleaseToPaintMs = performance.now() - releaseT0;
+            resolve();
+          });
+        });
+      });
       boxDrag.didSelect = true;
     }
     boxDrag = null;
@@ -724,7 +729,86 @@ async function boot() {
   resize();
   window.__viewerReady = true;
   if (window.__benchmarkHooks) window.__benchmarkHooks.onReady();
+  const bench = new URLSearchParams(window.location.search).get("bench");
+  if (bench === "1") {
+    await runClientBenchmark();
+  }
 }
+
+async function runBoxSelectBenchmarkSample() {
+  const rect = canvas.getBoundingClientRect();
+  const x0 = rect.left + 40;
+  const y0 = rect.top + 40;
+  const x1 = rect.right - 40;
+  const y1 = rect.bottom - 40;
+  const releaseT0 = performance.now();
+  const frontOnly = document.getElementById("front-facing").checked;
+  const faces = await facesInScreenBoxAsync(x0, y0, x1, y1, frontOnly);
+  window.__lastBoxSelectComputeMs = performance.now() - releaseT0;
+  setSelectedFaces(faces, "replace");
+  window.__lastReleaseToCountMs = performance.now() - releaseT0;
+  await new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.__lastReleaseToPaintMs = performance.now() - releaseT0;
+        resolve();
+      });
+    });
+  });
+}
+
+async function runClientBenchmark() {
+  const orbitFrames = [];
+  for (let i = 0; i < 30; i++) {
+    orbitFrames.push(window.__orbitStep() || 0);
+  }
+  orbitFrames.sort((a, b) => a - b);
+  const orbitMed = orbitFrames[Math.floor(orbitFrames.length / 2)] || 0;
+  window.__skipWallHover = true;
+  await runBoxSelectBenchmarkSample();
+  const report = {
+    recorded_at: new Date().toISOString(),
+    triangle_count: faceCount,
+    mesh_path: info?.mesh_path || null,
+    browser: {
+      userAgent: navigator.userAgent,
+      hardwareConcurrency: navigator.hardwareConcurrency,
+    },
+    gpu: (() => {
+      try {
+        const gl = renderer.getContext();
+        const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+        return {
+          vendor: dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : null,
+          renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
+        };
+      } catch {
+        return { vendor: null, renderer: null };
+      }
+    })(),
+    load: { ...(window.__profile || {}) },
+    selection: {
+      compute_ms: window.__lastBoxSelectComputeMs || 0,
+      highlight_ms: window.__lastSelectionHighlightMs || 0,
+      release_to_count_ms: window.__lastReleaseToCountMs || 0,
+      release_to_paint_ms: window.__lastReleaseToPaintMs || 0,
+    },
+    hover_pick_ms: window.__lastHoverPickMs || 0,
+    orbit_frame_median_ms: orbitMed,
+  };
+  window.__clientBenchmarkReport = report;
+  const name = `mac_gpu_timing_${faceCount}tris.json`;
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  console.log("point-change benchmark", report);
+  return report;
+}
+
+window.runClientBenchmark = runClientBenchmark;
 
 let lastFrame = performance.now();
 function animate() {

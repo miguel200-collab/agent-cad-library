@@ -14,5 +14,7 @@ viewer_input	left box select right orbit	prevent orbit fighting box drag
 front_facing_large	CPU frustum box when frontOnly off	GPU id buffer cannot see occluded/back faces
 mesh_near_2m	fast_simplification decimate from 5.24M uniform icosphere cannot hit 2M within 10% without decimate
 profile_stages	split gpuUploadMs from bvhMs	uploadMs conflated BVH with buffer upload
+selection_timing	release_to_count_ms and release_to_paint_ms	double rAF paint; dropped sel visible double highlight
+mac_gpu_bench	?bench=1 and runClientBenchmark	download JSON for Miguel Mac GPU capture
 viewer_apply_api	ThreadingHTTPServer not new deps	offline local tool; apply reuses apply_change
 part_cards_deferred	selection keeps part+card_hash fields only	viewer exports face_ids until next PR
