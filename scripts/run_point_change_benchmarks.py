@@ -31,7 +31,7 @@ from agent_cad_library.point_change.selection import SelectionSpec
 from agent_cad_library.point_change.unchanged import prove_unchanged_region
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-from fixtures.mesh_generators import subdivided_sphere
+from fixtures.mesh_generators import subdivided_sphere, uv_sphere
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "docs" / "benchmarks_report.json"
@@ -129,11 +129,15 @@ def main(quick: bool = False) -> int:
     clear_cache()
     # Icosphere subdivision jumps by 4. These requests land on 5120, 81920,
     # 327680, and 1310720 faces. 500000 repeats 327680, so it is omitted.
+    # The ~2M row is a UV sphere of 1,954,400 faces. The next icosphere is
+    # 5,242,880 faces, and a 2,000,000 icosphere request returns 1,310,720.
     sizes = [10_000, 50_000] if quick else [10_000, 50_000, 200_000, 2_000_000]
     op_table = []
     profiles = {}
-    for target in sizes:
-        mesh = subdivided_sphere(target)
+    meshes = [(subdivided_sphere(target), target) for target in sizes]
+    if not quick:
+        meshes.append((uv_sphere(), 2_000_000))
+    for mesh, target in meshes:
         for op, params in OPS:
             clear_cache()
 

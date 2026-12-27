@@ -25,4 +25,4 @@ The five change requests and `params.json` for the private fixture tree are in t
 
 ## Public examples
 
-`examples/change_requests/` holds short requests for the generated meshes in `tests/fixtures/generated/`. Each request has a reference mesh under `examples/references/`. CI applies the request and checks IoU, watertightness, one body, and the reference Euler number.
+`examples/change_requests/` holds short requests for the generated meshes in `tests/fixtures/generated/`. Each request has a reference mesh under `examples/references/`. CI applies the request and checks voxel IoU of at least 0.99, watertightness, one body, and the reference Euler number.

@@ -42,9 +42,11 @@ Step 1 of the mesh edit layer lives under `src/agent_cad_library/point_change/`.
 uv run point-change apply input.stl request.json -o /tmp/out
 ```
 
-Booleans, offsets, and smoothing call manifold3d. OpenCascade fillet is not used on imported STL, because those meshes have no analytic edges. Original triangles outside the selection and band are restored after the kernel call. An op cache keyed by mesh hash, op, params, and selection skips unchanged steps when a variant history is replayed. Short change requests such as `{"op":"thicken","region":{"z_range":[10,20],"band":1},"by":0.4}` expand to schema v1. Schema version stays 1.
+Booleans, offsets, and smoothing call manifold3d. OpenCascade fillet is not used on imported STL, because those meshes have no analytic edges. The engine edits a closed solid built from the selected faces, then copies the original strict-outside faces back by index. An op cache keyed by mesh hash, op, params, and selection skips unchanged steps when a variant history is replayed. Short change requests such as `{"op":"thicken","region":{"z_range":[10,20],"band":1},"by":0.4}` expand to schema v1. Schema version stays 1.
 
-On an 81,920-face fillet, a cold profile spent 12.059 s of 13.207 s in seam restore. The manifold clip took 0.361 s. Restore stays because the unchanged proof needs the original outside triangles after manifold rewrites the solid. Numbers are in `docs/benchmarks.md`.
+Private acceptance uses `uv run python scripts/acceptance/run_all.py --fixtures DIR`. The fixture format is in `docs/acceptance.md`. Public examples in `examples/change_requests/` run in CI against generated references.
+
+On an 81,920-face fillet, the median of 5 cold runs is 1.071 s, and 0.828 of that wall is manifold plus cache store. On 1,310,720 faces the fillet median is 11.025 s with share 0.816. Smooth is faster than the old vertex smooth. Numbers are in `docs/benchmarks.md`.
 
 **Next PR (viewer):** web UI plus cached **part card** JSON per mesh (over-segmentation into region ids, named parts such as `left_arm` / `tape_pad`, symmetry planes, adjacency). The v1 selection object already allows optional `part` and `card_hash`; a future resolver will expand those to `face_ids` at apply time without breaking requests that use boxes or face ids directly (`SelectionSpec.ensure_resolved()` is the hook; part cards are not built yet).
 

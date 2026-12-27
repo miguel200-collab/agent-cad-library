@@ -184,11 +184,20 @@ def triangle_mask(
     return strict
 
 
+def _axis_outside(coord: np.ndarray, faces: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    a = coord[faces[:, 0]]
+    b = coord[faces[:, 1]]
+    c = coord[faces[:, 2]]
+    return ((a < lo) & (b < lo) & (c < lo)) | ((a > hi) & (b > hi) & (c > hi))
+
+
 def _triangles_hit_selection(
     vertices: np.ndarray, faces: np.ndarray, sel: SelectionSpec, *, band: float
 ) -> np.ndarray:
-    tri = vertices[faces]
     hit = np.zeros(len(faces), dtype=bool)
+    tri = None
+    if sel.z_range is not None or sel.oriented_box is not None or sel.plane is not None:
+        tri = vertices[faces]
     if sel.z_range is not None:
         z0, z1 = sel.z_range
         if z0 > z1:
@@ -198,14 +207,11 @@ def _triangles_hit_selection(
         mn = np.asarray(sel.axis_aligned_box[0], dtype=np.float64) - band
         mx = np.asarray(sel.axis_aligned_box[1], dtype=np.float64) + band
         # A triangle misses the box when all three vertices sit outside one side.
-        # That test matches the triangle AABB overlap and avoids a min/max pass.
+        # Indexing each axis avoids copying every triangle coordinate first.
         outside = (
-            (tri[:, :, 0] < mn[0]).all(axis=1)
-            | (tri[:, :, 0] > mx[0]).all(axis=1)
-            | (tri[:, :, 1] < mn[1]).all(axis=1)
-            | (tri[:, :, 1] > mx[1]).all(axis=1)
-            | (tri[:, :, 2] < mn[2]).all(axis=1)
-            | (tri[:, :, 2] > mx[2]).all(axis=1)
+            _axis_outside(vertices[:, 0], faces, float(mn[0]), float(mx[0]))
+            | _axis_outside(vertices[:, 1], faces, float(mn[1]), float(mx[1]))
+            | _axis_outside(vertices[:, 2], faces, float(mn[2]), float(mx[2]))
         )
         hit |= ~outside
     if sel.oriented_box is not None:

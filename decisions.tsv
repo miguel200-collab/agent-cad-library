@@ -43,3 +43,13 @@ cap_winding	reverse the local-solid cap triangles	the old cap winding forced a 1
 patch_close	accept a stitch when the patch and seam are closed	a full edge sort of the untouched faces was about 0.9 s at 1.31M
 skip_repair	send an already closed local solid to manifold without repair	repair of that solid took about 0.3 s at 1.31M
 compact_solid	build the local solid from patch vertices only	the solid had been carrying every untouched vertex
+axis_mask	test box overlap from vertex axes	gathering every triangle coordinate made the 1.31M mask about 0.38 s
+flood_components	flood the kernel patch with connected components that stop at the seam	the Python flood was about 5.8 s of a 20.8 s smooth on the 1.95M UV sphere
+orient_walk	orient the kept patch from numpy edge pairs	the old tuple walk was 3.7 s on that same smooth
+smooth_2m	keep the rewritten stitch for the 1.95M smooth	one cold run took 12.647 s, against 17.809 s for the bdc1578 vertex smooth
+smooth_2m_final	replace the 12.647 s smooth wall with the final-code run	the later cold run took 14.355 s and still beat 17.809 s
+share_gate	report median kernel share for fillet and offset	5 cold runs put the 81920 and 1310720 fillet and offset medians at or above 0.80
+uv_2m	use a 1954400-face UV sphere for the 2M row	icosphere subdivision jumps from 1310720 to 5242880 faces
+neck_section	keep section mode for the private neck	section IoU is 0.9740; kernel smooth raises an open seam, and a whole-mesh kernel result is not watertight
+odd_edges	reject an odd edge list before the orient pair walk	the private kernel smooth crashed in that compare
+acceptance_final	rerun private acceptance on the local kernel	all five cases passed; smooth_neck IoU stayed 0.9740

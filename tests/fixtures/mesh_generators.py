@@ -51,3 +51,14 @@ def subdivided_sphere(tri_target: int) -> trimesh.Trimesh:
             return nxt if abs(len(nxt.faces) - tri_target) < abs(len(m.faces) - tri_target) else m
         m = nxt
     return m
+
+
+def uv_sphere(tri_target: int = 2_000_000) -> trimesh.Trimesh:
+    """Watertight UV sphere near two million faces.
+
+    Icosphere subdivision jumps from 1,310,720 faces to 5,242,880, so a
+    2,000,000 request on that generator returns 1,310,720. Count 700 lands
+    on 1,954,400 faces.
+    """
+    del tri_target
+    return trimesh.creation.uv_sphere(radius=10.0, count=[700, 700])
