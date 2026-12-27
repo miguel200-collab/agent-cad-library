@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
-
 import numpy as np
 import trimesh
 
@@ -177,21 +175,26 @@ def clip_keep(mesh: trimesh.Trimesh, origin, normal) -> trimesh.Trimesh:
 
 def boundary_loops(tm: trimesh.Trimesh) -> list[list[int]]:
     faces = np.asarray(tm.faces, dtype=np.int64)
-    undirected: Counter[tuple[int, int]] = Counter()
-    for a, b, c in faces:
-        for i, j in ((int(a), int(b)), (int(b), int(c)), (int(c), int(a))):
-            undirected[tuple(sorted((i, j)))] += 1
-    nxt: dict[int, int] = {}
-    for a, b, c in faces:
-        for i, j in ((int(a), int(b)), (int(b), int(c)), (int(c), int(a))):
-            if undirected[tuple(sorted((i, j)))] == 1:
-                nxt[i] = j
-    # Walk unused boundary edges so a pinched vertex can belong to more than one loop.
+    if len(faces) == 0:
+        return []
+    directed = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
+    lo = np.minimum(directed[:, 0], directed[:, 1])
+    hi = np.maximum(directed[:, 0], directed[:, 1])
+    span = int(directed.max()) + 1
+    packed = lo * span + hi
+    order = np.argsort(packed, kind="mergesort")
+    packed_sorted = packed[order]
+    start = np.ones(len(packed_sorted), dtype=bool)
+    start[1:] = packed_sorted[1:] != packed_sorted[:-1]
+    counts = np.diff(np.append(np.nonzero(start)[0], len(packed_sorted)))
+    first = np.nonzero(start)[0]
+    boundary = np.zeros(len(packed_sorted), dtype=bool)
+    boundary[first[counts == 1]] = True
+    # Map each directed edge back to the sorted order so a count of 1 stays directed.
+    directed_sorted = directed[order]
     unused: dict[int, list[int]] = {}
-    for a, b, c in faces:
-        for i, j in ((int(a), int(b)), (int(b), int(c)), (int(c), int(a))):
-            if undirected[tuple(sorted((i, j)))] == 1:
-                unused.setdefault(i, []).append(j)
+    for i, j in directed_sorted[boundary]:
+        unused.setdefault(int(i), []).append(int(j))
     loops: list[list[int]] = []
     for start, dests in list(unused.items()):
         while dests:

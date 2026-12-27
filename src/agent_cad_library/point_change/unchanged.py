@@ -39,6 +39,50 @@ def _keys_from_soup(soup: np.ndarray) -> list[bytes]:
     return soup_keys(soup)
 
 
+def _ordered_key_rows(soup: np.ndarray) -> np.ndarray:
+    tris = np.asarray(soup, dtype=np.float32)
+    if len(tris) == 0:
+        return np.zeros((0, 9), dtype=np.float32)
+    order = np.lexsort((tris[:, :, 2], tris[:, :, 1], tris[:, :, 0]), axis=1)
+    ordered = np.take_along_axis(tris, order[:, :, None], axis=1)
+    return np.ascontiguousarray(ordered.reshape(len(ordered), 9))
+
+
+def _rows_missing(query: np.ndarray, base: np.ndarray) -> np.ndarray:
+    """True where a query triangle row is absent from base. Both sides are ordered float32 rows."""
+    if len(query) == 0:
+        return np.zeros(0, dtype=bool)
+    if len(base) == 0:
+        return np.ones(len(query), dtype=bool)
+
+    def _keys(rows: np.ndarray) -> np.ndarray:
+        bits = np.ascontiguousarray(rows, dtype=np.float32).view(np.uint32)
+        hashed = np.zeros(len(rows), dtype=np.uint64)
+        for col in range(bits.shape[1]):
+            hashed = hashed * np.uint64(16777619) ^ bits[:, col].astype(np.uint64)
+        return hashed
+
+    base_hash = _keys(base)
+    order = np.argsort(base_hash, kind="mergesort")
+    base_hash = base_hash[order]
+    base_ordered = base[order]
+    query_hash = _keys(query)
+    left = np.searchsorted(base_hash, query_hash, side="left")
+    right = np.searchsorted(base_hash, query_hash, side="right")
+    missing = left >= right
+    hit = np.nonzero(~missing)[0]
+    if len(hit) == 0:
+        return missing
+    first = np.minimum(left[hit], len(base_ordered) - 1)
+    same = np.all(base_ordered[first] == query[hit], axis=1)
+    missing[hit[same]] = False
+    collide = hit[(~same) & ((right[hit] - left[hit]) > 1)]
+    for i in collide:
+        if np.any(np.all(base_ordered[left[i] : right[i]] == query[i], axis=1)):
+            missing[i] = False
+    return missing
+
+
 def _strict_mask_from_soup(soup: np.ndarray, sel: SelectionSpec) -> np.ndarray:
     """Strict-outside mask from triangle vertices. Empty selection means the whole mesh is selected."""
     n = len(soup)
@@ -91,29 +135,24 @@ def prove_unchanged_region(
             "rigid_regions": rigid_reports,
         }
 
-    after_keys = set(_keys_from_soup(soup_a))
-    before_keys = set(_keys_from_soup(soup_b))
-    rigid_after_keys: set[bytes] = set()
+    after_rows = _ordered_key_rows(soup_a)
+    before_rows = _ordered_key_rows(soup_b)
+    rigid_rows = []
     for reg in rigid_regions:
         t = np.asarray(reg["transform_4x4"], dtype=np.float64)
         rsel = SelectionSpec.from_dict(reg.get("selection"))
         verts = soup_b.reshape(-1, 3)
         faces = np.arange(len(soup_b) * 3, dtype=np.int64).reshape(len(soup_b), 3)
         inside = _all_vertices_inside(verts, faces, rsel)
-        for tri in soup_b[inside]:
-            hom = np.c_[np.asarray(tri, dtype=np.float64), np.ones(3)]
-            moved = (t @ hom.T).T[:, :3].astype(np.float32)
-            rigid_after_keys.add(_tri_key(moved))
-
-    missing_forward = 0
-    for tri in soup_b[strict_b]:
-        if _tri_key(tri) not in after_keys:
-            missing_forward += 1
-    extra_reverse = 0
-    for tri in soup_a[strict_a]:
-        key = _tri_key(tri)
-        if key not in before_keys and key not in rigid_after_keys:
-            extra_reverse += 1
+        if inside.any():
+            moved = np.asarray(soup_b[inside], dtype=np.float64)
+            hom = np.concatenate([moved, np.ones((*moved.shape[:2], 1))], axis=2)
+            rigid_rows.append(_ordered_key_rows((t @ hom.reshape(-1, 4).T).T[:, :3].reshape(-1, 3, 3)))
+    missing_forward = int(_rows_missing(before_rows[strict_b], after_rows).sum()) if strict_b.any() else 0
+    extra_mask = _rows_missing(after_rows[strict_a], before_rows) if strict_a.any() else np.zeros(0, dtype=bool)
+    if rigid_rows and len(extra_mask):
+        extra_mask &= _rows_missing(after_rows[strict_a], np.vstack(rigid_rows))
+    extra_reverse = int(extra_mask.sum()) if len(extra_mask) else 0
 
     rigid_ok = all(r.get("passed") for r in rigid_reports) if rigid_reports else True
     # If the selection covers the whole mesh, the rigid reports are the proof and must check triangles.

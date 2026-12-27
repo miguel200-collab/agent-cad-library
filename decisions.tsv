@@ -28,6 +28,11 @@ kernel_occ	OpenCascade fillet is not used on imported STL	an imported mesh has n
 wip_push	commit current kernel and restore work before more edits	the branch was still at bdc1578 with the new work only local; ruff passed; 1.31M sphere smooth restore still fails and is left open
 restore_stop	stop tuning restore loops if fillet time stays in restore	the next step is a kernel path that does not remesh the whole solid, not more Python loop edits
 cavity_boundary	constrained delaunay, then split in the interior vertices	unconstrained delaunay dropped cavity boundary edges and opened the 1.31M sphere smooth seam
+ceiling_restore	leave the restore loops and keep the manifold fillet	a cold 81920-face fillet spent 12.059s of 13.207s in restore_outside; the fillet already calls manifold3d.minkowski_sum
+acceptance_rerun	rerun the five private cases after the cavity fix	all five passed; IoU stayed at or above 0.974
+before_timing	time bdc1578 vertex ops on the current spheres	one run each; the old path moves vertices and does not rebuild a solid
+local_kernel	run manifold on the clipped patch and copy strict-outside faces by index	whole-mesh restore spent 12.059s of a 13.207s fillet; the local path keeps the 81920-face engine tests passing
+seam_imprint	split kernel edges for seam vertices that manifold dropped	357 seam misses at 1.31M still lie on kernel edges, and insert_point took about 4s
 viewer_bundle	vite build into point_change/static	no CDN; wheel includes static via hatch force-include
 viewer_face_ids	PCMV binary mesh wire format	same canonical indices as engine apply
 viewer_picking	BVH raycast hover; GPU id-buffer box select over 50k tris	O(n) CPU box cull failed at 2M; hover stays sub-ms
@@ -46,3 +51,12 @@ gpu_drain_fence	readPixels only no rAF in drainGpuIdle	rAF wait inflated every b
 bench_phase_log	selection before orbit in __benchPhaseLog	test_run_client_benchmark_mutant_order fails phase assert
 viewer_apply_api	ThreadingHTTPServer not new deps	offline local tool; apply reuses apply_change
 part_cards_deferred	selection keeps part+card_hash fields only	viewer exports face_ids until next PR
+bench_gate_interleave	one fresh page, one uncounted warmup, then 9 interleaved bench and drag samples	the old 2M gate compared separate batches and failed at 375.5 vs 227.8
+bench_2m_gate_runs	three consecutive 2M gates passed: 396.0/372.1, 374.1/416.7, 397.3/398.6	ratios 1.064, 0.898, and 0.997 stayed inside 1.5x
+bench_variance	settle highlight uploads and reuse the pick target before timed samples	a profile put the 2M swing on the post-highlight readPixels stall, not GC or BVH
+bench_2m_ratios	five fresh 2M bench/drag ratios: 0.979, 0.925, 1.002, 1.399, 0.924	each fresh browser stayed within 1.5x
+selection_programmatic	rename selection_manual_drag to selection_programmatic	the downloaded JSON box is scripted, not a mouse drag
+benchmark_5m_row	regenerate the 5.24M row after the settle fix	the old 5.24M sample was faster than a cold 2M capture
+face_id_clip	clip a face-id kernel to the triangle band and seed faces near those triangles	an AABB clip moved seam vertices about 0.4 mm off the kernel
+face_id_fallback	if local stitch leaves an open seam, edit the whole solid and restore outside faces	the 352-face viewer box select kept the seam but the flood also kept the closing cap
+smooth_clip_order	clip a face-id smooth before refine; keep refine-then-clip for z-range	refine-then-clip left the face-id clip face on the kernel, and clip-then-refine made the z-range blend a no-op

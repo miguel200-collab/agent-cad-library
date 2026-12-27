@@ -6,7 +6,6 @@ import manifold3d as mf
 import numpy as np
 import trimesh
 
-from agent_cad_library.point_change.boolean_hybrid import restore_outside
 from agent_cad_library.point_change.manifold_util import from_manifold, to_manifold
 from agent_cad_library.point_change.mesh_geom import weld_mesh
 from agent_cad_library.point_change.selection import SelectionSpec, triangle_mask
@@ -31,10 +30,13 @@ def selection_clip_box(mesh: trimesh.Trimesh, sel: SelectionSpec) -> tuple[np.nd
         mx[2] = z1 + band
         mn[:2] -= band
         mx[:2] += band
-    elif sel.face_ids:
-        hit = triangle_mask(mesh.vertices, mesh.faces, sel, mode="inside")
-        if hit.any():
-            pts = np.asarray(mesh.vertices)[np.asarray(mesh.faces)[hit]].reshape(-1, 3)
+    elif sel.face_ids or sel.face_triangles:
+        # The editable patch is the selection plus its band. Large neighbor
+        # triangles can extend past the selected-face AABB, and clipping the
+        # kernel to that smaller box drops seam vertices.
+        editable = ~triangle_mask(mesh.vertices, mesh.faces, sel, mode="outside_strict")
+        if editable.any():
+            pts = np.asarray(mesh.vertices)[np.asarray(mesh.faces)[editable]].reshape(-1, 3)
             mn = pts.min(axis=0) - band
             mx = pts.max(axis=0) + band
     if np.any(mx <= mn):
@@ -102,13 +104,17 @@ def offset_selection(
     """Grow the clipped selection by a sphere and union it back."""
     if radius_mm <= 0:
         raise ValueError("offset radius must be positive")
-    piece, tool = clip_selection(mesh, sel)
+    from agent_cad_library.point_change.local_edit import run_local_kernel
+
     sphere = mf.Manifold.sphere(float(radius_mm), 16)
-    grown = to_manifold(piece).minkowski_sum(sphere)
-    # Keep the offset inside the selection band so outside triangles stay put.
-    grown = grown ^ tool
-    kernel = weld_mesh(from_manifold(to_manifold(weld_mesh(mesh)) + grown))
-    return restore_outside(mesh, kernel, sel)
+
+    def edit_piece(piece, box):
+        grown = piece.minkowski_sum(sphere)
+        if box is not None:
+            grown = grown ^ box
+        return grown
+
+    return run_local_kernel(mesh, sel, edit_piece)
 
 
 def smooth_selection(
@@ -118,11 +124,23 @@ def smooth_selection(
     refine_mm: float,
 ) -> trimesh.Trimesh:
     """Smooth the clipped selection with manifold normals, then union it back."""
-    piece, tool = clip_selection(mesh, sel)
-    smoothed = to_manifold(piece).smooth_by_normals().refine_to_length(float(refine_mm))
-    # Keep the smoothed piece inside the clip so the join stays in the band.
-    smoothed = smoothed ^ tool
-    base = to_manifold(weld_mesh(mesh))
-    trimmed = base - tool
-    kernel = weld_mesh(from_manifold(trimmed + smoothed))
-    return restore_outside(mesh, kernel, sel)
+    from agent_cad_library.point_change.local_edit import run_local_kernel
+
+    face_patch = bool(sel.face_ids or sel.face_triangles) and not (
+        sel.axis_aligned_box or sel.oriented_box or sel.plane or sel.z_range
+    )
+
+    def edit_piece(piece, box):
+        smoothed = piece.smooth_by_normals()
+        if face_patch:
+            # A face-id clip is the triangle band. Refining first and then
+            # cutting that band left the clip face on the kernel.
+            if box is not None:
+                smoothed = smoothed ^ box
+            return smoothed.refine_to_length(float(refine_mm))
+        smoothed = smoothed.refine_to_length(float(refine_mm))
+        if box is not None:
+            smoothed = smoothed ^ box
+        return smoothed
+
+    return run_local_kernel(mesh, sel, edit_piece)

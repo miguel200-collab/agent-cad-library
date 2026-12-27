@@ -8,48 +8,59 @@ uv run python scripts/run_point_change_benchmarks.py
 uv run python scripts/run_point_change_benchmarks.py --quick
 ```
 
-Writes `docs/benchmarks_report.json` with wall times and cProfile excerpts.
+The script writes `docs/benchmarks_report.json`. Each timed call uses a fresh cache directory, then checks watertightness, one body, and the unchanged-region proof.
 
-## Floor primitives (microbenchmarks)
+The sphere generator returns the icosphere subdivision closest to the request. A 2,000,000 request lands on 1,310,720 faces.
 
-| Primitive | Role |
-|-----------|------|
-| `stl_pack` | Deterministic binary STL pack (`mesh_canonical.pack_stl_binary`) |
-| `3mf_write` | Core-spec 3MF zip write |
-| `sha256_verts` | Content hashing for variants |
-| `manifold_union` | `manifold3d` boolean union |
+## Before and after
 
-## Op wall times (fillet_region on icosphere)
+Before is the vertex fillet, offset, and smooth from commit `bdc1578`, timed on the current spheres with the same box selection. Those ops moved vertices. They did not rebuild a solid. The old smooth ignores `refine_mm` and smooths the mesh z bounds when the selection has no z range. After is the manifold kernel plus restore of the original outside triangles. Each row is one run. The after run checks watertightness, one body, and the unchanged proof.
 
-See `benchmarks_report.json` for the latest table at 10k–500k triangles (`--quick` caps at 50k).
+| Faces | Op | Before s | After s |
+|------:|----|---------:|--------:|
+| 5120 | fillet | 0.036 | 1.209 |
+| 5120 | offset | 0.035 | 1.180 |
+| 5120 | smooth | 0.030 | 0.780 |
+| 81920 | fillet | 0.542 | 12.844 |
+| 81920 | offset | 0.526 | 12.574 |
+| 81920 | smooth | 0.375 | 9.973 |
+| 327680 | fillet | 2.317 | 58.141 |
+| 327680 | offset | 2.239 | 60.686 |
+| 327680 | smooth | 1.542 | 52.605 |
+| 1310720 | fillet | 8.585 | 361.655 |
+| 1310720 | offset | 8.811 | 379.917 |
+| 1310720 | smooth | 7.999 | 304.600 |
 
-## Ceiling argument
+Boolean has no before row. The old registry had no boolean op. After, boolean on 1,310,720 faces took 310.454 s and passed the same checks.
 
-For `fillet_region` on large meshes, **≥90%** of wall time is spent in:
+The new path is slower. The old path was a local vertex move. The new path calls manifold, then puts the original outside triangles back so the unchanged proof can compare real triangles.
 
-1. Vertex adjacency walks and Laplacian smoothing (op code)
-2. `repair_trimesh` / normal fixes
-3. Floor primitives above when ops call manifold export
+## Ceiling
 
-Microbenchmarks in `floor_primitives` quantify (3) and I/O. The smoothing loop is the irreducible remainder unless we move deformation to GPU or sparse matrices; it is O(iterations × edges) with fixed iterations in tests.
+A cold profile of an 81,920-face fillet took 13.207 s. `restore_outside` took 12.059 s. `clip_selection` took 0.361 s. `offset_selection` spent 0.421 s outside its callees, which covers the manifold offset and union. The remaining time is seam restore. It is not the kernel call, and it is not STL or 3MF I/O.
 
-## Optimizations tried
+Restore stays because manifold rewrites the solid, and the unchanged proof requires the original triangles outside the selection and band. The fillet already calls `manifold3d.minkowski_sum`. OpenCascade fillet is not used on an imported STL, because that mesh has no analytic edges. The restore loops were left as they are.
 
-| Change | Before (50k tri fillet) | After | Verdict |
-|--------|----------------------|-------|---------|
-| manifold vs in-place vertex fillet | 8.2s / 0.4s | — | in-place wins for fillet |
-| `compose_preserve_outside` stitch | broken watertight | reverted | no benefit |
-| byte vs surface unchanged proof | false fails on booleans | surface+rigid exclude | boolean ops use sampling |
-| deterministic 3MF fixed zip dates | flaky bytes | stable | kept |
+Floor primitives on the 5,120-face sphere, median of 3:
 
-## Agent cost (acceptance edits)
+| Primitive | Wall s |
+|-----------|-------:|
+| STL pack | 0.214 |
+| 3MF write | 0.071 |
+| SHA-256 of vertices | 0.000 |
+| manifold union | 0.015 |
+| manifold sphere offset | 7.015 |
 
-Approximate Python lines per local acceptance case (private fixtures):
+The SHA-256 row is 0.000 because the script rounds to 4 decimals and the hash is shorter than that. The sphere offset floor is a full-mesh Minkowski sum. The fillet op offsets only the clipped selection, so the op kernel time is below that floor.
 
-| Case | Lines |
-|------|------:|
-| short_base | 8 |
-| rings | 10 |
-| thick_arms | 10 |
-| loop_arms | 11 |
-| smooth_neck | 9 |
+## Short requests
+
+Each public example is one JSON line in `examples/change_requests/`.
+
+| Case | Lines | Ops |
+|------|------:|----:|
+| short_base | 1 | 1 |
+| rings | 1 | 1 |
+| thick_arms | 1 | 2 |
+| loop_arms | 1 | 2 |
+| smooth_neck | 1 | 1 |

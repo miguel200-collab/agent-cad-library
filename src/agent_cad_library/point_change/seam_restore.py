@@ -23,10 +23,23 @@ EDGE = 1e-4
 
 def _open_edges(faces: np.ndarray) -> np.ndarray:
     faces = np.asarray(faces, dtype=np.int64)
+    if len(faces) == 0:
+        return np.zeros((0, 2), dtype=np.int64)
     edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
-    key = np.sort(edges, axis=1)
-    uniq, counts = np.unique(key, axis=0, return_counts=True)
-    return uniq[counts == 1]
+    lo = np.minimum(edges[:, 0], edges[:, 1])
+    hi = np.maximum(edges[:, 0], edges[:, 1])
+    span = int(max(int(hi.max()), int(lo.max()))) + 1
+    packed = lo * span + hi
+    order = np.argsort(packed, kind="mergesort")
+    packed = packed[order]
+    edges = edges[order]
+    start = np.ones(len(packed), dtype=bool)
+    start[1:] = packed[1:] != packed[:-1]
+    counts = np.diff(np.append(np.nonzero(start)[0], len(packed)))
+    first = np.nonzero(start)[0]
+    keep = first[counts == 1]
+    opened = np.sort(edges[keep], axis=1)
+    return opened
 
 
 def _point_in_tri(point, tri, tol=1e-6) -> bool:
@@ -366,21 +379,22 @@ class _Patch:
         self._edges = None
 
     def _candidate_faces(self, point):
-        if self._mn is None or self._bbox_n != len(self.f):
-            faces = np.asarray(self.f, dtype=np.int64)
+        faces = np.asarray(self.f, dtype=np.int64)
+        if self._mn is None or self._bbox_n != len(faces):
             tris = self.v[faces]
             self._mn = tris.min(axis=1) - PLANE
             self._mx = tris.max(axis=1) + PLANE
-            self._bbox_n = len(self.f)
+            self._bbox_n = len(faces)
+            self._face_arr = faces
         point = np.asarray(point, dtype=np.float64)
         hit = np.nonzero(np.all((point >= self._mn) & (point <= self._mx), axis=1))[0]
-        return [self.f[int(i)] for i in hit]
+        return [tuple(map(int, face)) for face in self._face_arr[hit]]
 
     def _used_mask(self):
         if self._used is None or len(self._used) != len(self.v):
             used = np.zeros(len(self.v), dtype=bool)
             if self.f:
-                used[np.unique(np.asarray(self.f, dtype=np.int64))] = True
+                used[np.asarray(self.f, dtype=np.int64).ravel()] = True
             self._used = used
         return self._used
 
@@ -417,24 +431,19 @@ class _Patch:
         k = self.add_vert(point)
         if k == i or k == j:
             return k
-        rebuilt = []
-        split_n = 0
-        for face in self.f:
-            if i in face and j in face:
-                a, b, c = face
+        faces = np.asarray(self.f, dtype=np.int64)
+        hit = np.any(faces == i, axis=1) & np.any(faces == j, axis=1)
+        split_n = int(hit.sum())
+        if split_n:
+            rebuilt = [tuple(map(int, face)) for face in faces[~hit]]
+            for a, b, c in faces[hit]:
+                a, b, c = int(a), int(b), int(c)
                 if {a, b} == {i, j}:
                     rebuilt.extend([(a, k, c), (k, b, c)])
                 elif {b, c} == {i, j}:
                     rebuilt.extend([(b, k, a), (k, c, a)])
-                elif {c, a} == {i, j}:
-                    rebuilt.extend([(c, k, b), (k, a, b)])
                 else:
-                    rebuilt.append(face)
-                    continue
-                split_n += 1
-            else:
-                rebuilt.append(face)
-        if split_n:
+                    rebuilt.extend([(c, k, b), (k, a, b)])
             self.f = rebuilt
             self._touch_faces()
             return k
