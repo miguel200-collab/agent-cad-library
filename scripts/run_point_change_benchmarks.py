@@ -72,13 +72,14 @@ def floor_microbenchmarks() -> dict:
 
     import manifold3d as mf
 
-    solid = mf.Manifold(mf.Mesh(vert_properties=verts, tri_verts=faces))
+    solid = mf.Manifold(mf.Mesh64(vert_properties=np.asarray(verts, dtype=np.float64), tri_verts=faces))
 
     def bool_union():
-        solid + solid.translate([1, 0, 0])
+        # Force evaluation. A Manifold boolean can stay lazy until the mesh is read.
+        (solid + solid.translate([1, 0, 0])).volume()
 
     def sphere_offset():
-        solid.minkowski_sum(mf.Manifold.sphere(0.4, 16))
+        solid.minkowski_sum(mf.Manifold.sphere(0.4, 16)).volume()
 
     rows = {}
     for name, fn in [
@@ -144,9 +145,12 @@ def main(quick: bool = False) -> int:
             op_table.append(row)
             print(f"{op} {len(mesh.faces)} {wall:.3f}s kernel={meta.get('kernel')}", flush=True)
             if len(mesh.faces) >= 50_000 and op == "fillet_region" and (quick or target == 50_000):
+                # Memory clear still reloads the disk entry written by the timed call.
+                os.environ["POINT_CHANGE_CACHE"] = tempfile.mkdtemp(prefix="point-change-profile-")
                 clear_cache()
                 _wall, prof = _profile(lambda: run_op(op, mesh, params, SEL))
                 profiles[f"{op}_{len(mesh.faces)}"] = prof
+                os.environ["POINT_CHANGE_CACHE"] = cache
 
     floors = floor_microbenchmarks()
     payload = {

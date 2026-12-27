@@ -28,3 +28,6 @@ kernel_occ	OpenCascade fillet is not used on imported STL	an imported mesh has n
 wip_push	commit current kernel and restore work before more edits	the branch was still at bdc1578 with the new work only local; ruff passed; 1.31M sphere smooth restore still fails and is left open
 restore_stop	stop tuning restore loops if fillet time stays in restore	the next step is a kernel path that does not remesh the whole solid, not more Python loop edits
 cavity_boundary	constrained delaunay, then split in the interior vertices	unconstrained delaunay dropped cavity boundary edges and opened the 1.31M sphere smooth seam
+ceiling_restore	leave the restore loops and keep the manifold fillet	a cold 81920-face fillet spent 12.059s of 13.207s in restore_outside; the fillet already calls manifold3d.minkowski_sum
+acceptance_rerun	rerun the five private cases after the cavity fix	all five passed; IoU stayed at or above 0.974
+before_timing	time bdc1578 vertex ops on the current spheres	one run each; the old path moves vertices and does not rebuild a solid
