@@ -42,7 +42,22 @@ Step 1 of the mesh edit layer lives under `src/agent_cad_library/point_change/`.
 uv run point-change apply input.stl request.json -o /tmp/out
 ```
 
-**Next PR (viewer):** web UI plus cached **part card** JSON per mesh (over-segmentation into region ids, named parts such as `left_arm` / `tape_pad`, symmetry planes, adjacency). The v1 selection object already allows optional `part` and `card_hash`; a future resolver will expand those to `face_ids` at apply time without breaking requests that use boxes or face ids directly (`SelectionSpec.ensure_resolved()` is the hook; part cards are not built yet).
+**Viewer (this repo):** local mesh picker and change-request exporter. Build static assets once, then:
+
+```bash
+cd viewer && npm ci && npm run build
+uv run point-change view path/to/model.stl
+```
+
+The browser loads STL/3MF through the same canonical face ids as the engine. Export JSON validates against `schemas/change_request.v1.json`. Apply from the UI or:
+
+```bash
+uv run point-change apply model.stl change_request.json -o /tmp/out
+```
+
+Benchmarks: `uv run python scripts/run_viewer_benchmarks.py` (see `docs/viewer_benchmarks.md`).
+
+**Next PR (part cards):** cached **part card** JSON per mesh (named regions such as `left_arm` / `tape_pad`). The v1 selection object already allows optional `part` and `card_hash`; `SelectionSpec.ensure_resolved()` will expand those to `face_ids` at apply time without breaking box or face-id requests.
 
 ## Base
 

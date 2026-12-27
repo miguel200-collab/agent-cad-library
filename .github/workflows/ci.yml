@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, cursor/point-change-engine-a8ca]
   pull_request:
-    branches: [main]
+    branches: [main, cursor/point-change-engine-a8ca]
   workflow_dispatch:
 
 concurrency:
@@ -23,10 +23,19 @@ jobs:
           enable-cache: true
       - name: Sync
         run: uv sync --group dev
+      - name: Build viewer
+        run: |
+          cd viewer
+          npm ci
+          npm run build
+      - name: Playwright browser
+        run: uv run playwright install chromium
       - name: Ruff
         run: uv run ruff check .
       - name: Pytest
         run: uv run pytest tests/ -q --tb=short
+      - name: Viewer benchmarks (quick)
+        run: uv run python scripts/run_viewer_benchmarks.py --quick
       - name: Schema token budget
         run: |
           count=$(uv run python scripts/measure_schema_tokens.py 2>/dev/null | head -1)

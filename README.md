@@ -18,9 +18,13 @@ Local selection-based edits on STL/3MF with automatic checks, variant history, a
 
 ```bash
 uv run point-change apply model.stl change.json -o /tmp/out
+cd viewer && npm ci && npm run build && cd ..
+uv run point-change view model.stl
 uv run pytest tests/ -q
 uv run python scripts/run_point_change_benchmarks.py --quick
 ```
+
+The viewer runs offline after `npm run build` (assets ship under `src/agent_cad_library/point_change/static/`).
 
 Private acceptance meshes stay outside the repo; CI uses generated fixtures under `tests/fixtures/generated/`.
 

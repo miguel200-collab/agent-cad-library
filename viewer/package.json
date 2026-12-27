@@ -1,0 +1,19 @@
+{
+  "name": "point-change-viewer",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "benchmark": "node scripts/benchmark.mjs"
+  },
+  "dependencies": {
+    "three": "^0.171.0",
+    "three-mesh-bvh": "^0.9.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.1",
+    "vite": "^6.0.6"
+  }
+}

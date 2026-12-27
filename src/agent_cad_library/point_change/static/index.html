@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Point-change viewer</title>
+    <script type="module" crossorigin src="./assets/index-DOXgY99Q.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B7bOjnlW.css">
+  </head>
+  <body>
+    <div id="app" data-testid="viewer-app">
+      <header>
+        <h1>Point-change</h1>
+        <span id="mesh-meta"></span>
+      </header>
+      <div class="layout">
+        <aside class="panel left">
+          <section>
+            <h2>Selection</h2>
+            <label class="row">
+              <input type="checkbox" id="front-facing" checked />
+              Front-facing only (box select)
+            </label>
+            <div class="btn-row">
+              <button type="button" id="btn-clear">Clear</button>
+              <button type="button" id="btn-invert">Invert</button>
+            </div>
+            <p class="hint">Drag a box on the canvas. Shift+click toggles faces.</p>
+            <div id="hover-readout" data-testid="hover-readout">Hover a face</div>
+            <div class="stat">Selected faces: <span id="sel-count">0</span></div>
+          </section>
+          <section id="variant-panel">
+            <h2>Variants</h2>
+            <ul id="variant-tree"></ul>
+            <button type="button" id="btn-branch">Branch from current</button>
+          </section>
+        </aside>
+        <div class="viewport-wrap">
+          <canvas id="canvas" data-testid="viewport-canvas"></canvas>
+          <div id="box-overlay" class="box-overlay hidden"></div>
+        </div>
+        <aside class="panel right">
+          <section>
+            <h2>Operation</h2>
+            <label>
+              Op
+              <select id="op-select" data-testid="op-select"></select>
+            </label>
+            <div id="param-fields"></div>
+            <label>
+              Note
+              <textarea id="note" rows="2" placeholder="What should change?"></textarea>
+            </label>
+            <div class="btn-row">
+              <button type="button" id="btn-export" data-testid="btn-export">Export JSON</button>
+              <button type="button" id="btn-apply" data-testid="btn-apply">Apply</button>
+            </div>
+          </section>
+          <section id="report-panel" class="hidden" data-testid="report-panel">
+            <h2>Check report</h2>
+            <pre id="report-text"></pre>
+            <a id="download-3mf" href="#">Download 3MF</a>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </body>
+</html>

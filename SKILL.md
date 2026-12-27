@@ -31,6 +31,8 @@ apply_change("part.stl", {
 
 CLI: `uv run point-change apply part.stl request.json -o /tmp/out`
 
+**Viewer:** build once (`cd viewer && npm ci && npm run build`), then `uv run point-change view part.stl`. Box-select or shift-click faces, pick an op, export JSON or Apply. An agent can apply exported JSON with the same `point-change apply` command above.
+
 Ops: `cut_slab`, `local_offset`, `blend_smooth`, `add_ring`, `fillet_region`, `mirror`. Schema: `schemas/change_request.v1.json`.
 
 ## Flow

@@ -1,0 +1,691 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { acceleratedRaycast, computeBoundsTree } from "three-mesh-bvh";
+
+import { unpackMeshBinary } from "./mesh_binary.js";
+
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
+
+const canvas = document.getElementById("canvas");
+const hoverEl = document.getElementById("hover-readout");
+const selCountEl = document.getElementById("sel-count");
+const meshMeta = document.getElementById("mesh-meta");
+const opSelect = document.getElementById("op-select");
+const paramFields = document.getElementById("param-fields");
+const boxOverlay = document.getElementById("box-overlay");
+const variantTree = document.getElementById("variant-tree");
+
+/** @type {import('./mesh_binary.js')} */
+let info = null;
+let sourceHash = "";
+let parentVariantId = null;
+let faceCount = 0;
+/** @type {Set<number>} */
+let selected = new Set();
+/** @type {Uint8Array | null} */
+let selectionMask = null;
+let centroids = null;
+let faceNormals = null;
+let boxSelectWorker = null;
+let wallThrottle = 0;
+let wallAbort = null;
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0e10);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000);
+camera.position.set(80, 60, 80);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.9);
+scene.add(hemi);
+const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+dir.position.set(1, 2, 1);
+scene.add(dir);
+
+let mesh = null;
+let ghostMesh = null;
+let idPickMesh = null;
+const idPickScene = new THREE.Scene();
+const idPickMaterial = new THREE.ShaderMaterial({
+  vertexShader: `
+    attribute float aFaceId;
+    varying float vFaceId;
+    void main() {
+      vFaceId = aFaceId;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    varying float vFaceId;
+    void main() {
+      float id = vFaceId + 1.0;
+      float r = mod(id, 256.0) / 255.0;
+      float g = mod(floor(id / 256.0), 256.0) / 255.0;
+      float b = mod(floor(id / 65536.0), 256.0) / 255.0;
+      gl_FragColor = vec4(r, g, b, 1.0);
+    }
+  `,
+});
+const raycaster = new THREE.Raycaster();
+raycaster.firstHitOnly = true;
+
+const _vec = new THREE.Vector3();
+const _ndc = new THREE.Vector3();
+
+function resize() {
+  const wrap = canvas.parentElement;
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener("resize", resize);
+
+function attachFaceIds(geo) {
+  const idx = geo.index;
+  const nVert = idx.count;
+  const faceIds = new Float32Array(nVert);
+  for (let f = 0; f < nVert / 3; f++) {
+    faceIds[f * 3] = f;
+    faceIds[f * 3 + 1] = f;
+    faceIds[f * 3 + 2] = f;
+  }
+  geo.setAttribute("aFaceId", new THREE.BufferAttribute(faceIds, 1));
+}
+
+function buildGeometry(vertices, faces) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(vertices.slice(), 3));
+  geo.setIndex(new THREE.BufferAttribute(faces.slice(), 1));
+  geo.computeVertexNormals();
+  attachFaceIds(geo);
+  geo.computeBoundsTree({ lazyGeneration: false });
+  return geo;
+}
+
+function gpuFacesInScreenBox(x0, y0, x1, y1) {
+  if (!idPickMesh) return [];
+  const rect = canvas.getBoundingClientRect();
+  const minX = Math.min(x0, x1) - rect.left;
+  const maxX = Math.max(x0, x1) - rect.left;
+  const minY = Math.min(y0, y1) - rect.top;
+  const maxY = Math.max(y0, y1) - rect.top;
+  const w = Math.max(1, Math.ceil(maxX - minX));
+  const h = Math.max(1, Math.ceil(maxY - minY));
+  const dpr = renderer.getPixelRatio();
+  const fullW = Math.floor(rect.width * dpr);
+  const fullH = Math.floor(rect.height * dpr);
+  const rt = new THREE.WebGLRenderTarget(w, h);
+  const oldTarget = renderer.getRenderTarget();
+  camera.setViewOffset(fullW, fullH, Math.floor(minX * dpr), Math.floor(minY * dpr), Math.ceil(w * dpr), Math.ceil(h * dpr));
+  camera.updateProjectionMatrix();
+  renderer.setRenderTarget(rt);
+  renderer.clear();
+  renderer.render(idPickScene, camera);
+  const pixels = new Uint8Array(w * h * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels);
+  renderer.setRenderTarget(oldTarget);
+  camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+  rt.dispose();
+  const ids = new Set();
+  for (let i = 0; i < w * h; i++) {
+    const o = i * 4;
+    const id = pixels[o] + pixels[o + 1] * 256 + pixels[o + 2] * 65536 - 1;
+    if (id >= 0 && id < faceCount) ids.add(id);
+  }
+  return Array.from(ids);
+}
+
+function computeFaceData(geo) {
+  const pos = geo.attributes.position;
+  const idx = geo.index;
+  const nf = idx.count / 3;
+  centroids = new Float32Array(nf * 3);
+  faceNormals = new Float32Array(nf * 3);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const cb = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  for (let f = 0; f < nf; f++) {
+    const i0 = idx.getX(f * 3);
+    const i1 = idx.getX(f * 3 + 1);
+    const i2 = idx.getX(f * 3 + 2);
+    a.fromBufferAttribute(pos, i0);
+    b.fromBufferAttribute(pos, i1);
+    c.fromBufferAttribute(pos, i2);
+    cb.subVectors(c, b);
+    ab.subVectors(a, b);
+    cb.cross(ab).normalize();
+    const cx = (a.x + b.x + c.x) / 3;
+    const cy = (a.y + b.y + c.y) / 3;
+    const cz = (a.z + b.z + c.z) / 3;
+    centroids[f * 3] = cx;
+    centroids[f * 3 + 1] = cy;
+    centroids[f * 3 + 2] = cz;
+    faceNormals[f * 3] = cb.x;
+    faceNormals[f * 3 + 1] = cb.y;
+    faceNormals[f * 3 + 2] = cb.z;
+  }
+  selectionMask = new Uint8Array(nf);
+}
+
+function refreshSelectionColors() {
+  if (!mesh) return;
+  const colors = mesh.geometry.attributes.color;
+  const nf = faceCount;
+  for (let f = 0; f < nf; f++) {
+    const on = selectionMask[f] === 1;
+    const c = on ? 1.0 : 0.35;
+    const i = f * 9;
+    for (let k = 0; k < 9; k++) colors.array[i + k] = c;
+  }
+  colors.needsUpdate = true;
+}
+
+function setSelectedFaces(ids, mode = "replace") {
+  if (mode === "replace") {
+    selectionMask.fill(0);
+    selected.clear();
+  }
+  for (const id of ids) {
+    if (id >= 0 && id < faceCount) {
+      if (mode === "toggle") {
+        if (selectionMask[id]) {
+          selectionMask[id] = 0;
+          selected.delete(id);
+        } else {
+          selectionMask[id] = 1;
+          selected.add(id);
+        }
+      } else {
+        selectionMask[id] = 1;
+        selected.add(id);
+      }
+    }
+  }
+  selCountEl.textContent = String(selected.size);
+  refreshSelectionColors();
+}
+
+document.getElementById("btn-clear").onclick = () => setSelectedFaces([], "replace");
+
+document.getElementById("btn-invert").onclick = () => {
+  for (let f = 0; f < faceCount; f++) {
+    selectionMask[f] = selectionMask[f] ? 0 : 1;
+  }
+  selected = new Set();
+  for (let f = 0; f < faceCount; f++) {
+    if (selectionMask[f]) selected.add(f);
+  }
+  selCountEl.textContent = String(selected.size);
+  refreshSelectionColors();
+};
+
+/** Box select state */
+let boxDrag = null;
+let suppressClick = false;
+
+function clientToOverlayRect(x0, y0, x1, y1) {
+  const rect = canvas.getBoundingClientRect();
+  const left = Math.min(x0, x1) - rect.left;
+  const top = Math.min(y0, y1) - rect.top;
+  const w = Math.abs(x1 - x0);
+  const h = Math.abs(y1 - y0);
+  boxOverlay.style.left = `${left}px`;
+  boxOverlay.style.top = `${top}px`;
+  boxOverlay.style.width = `${w}px`;
+  boxOverlay.style.height = `${h}px`;
+}
+
+function ensureBoxWorker() {
+  if (!boxSelectWorker) {
+    boxSelectWorker = new Worker(new URL("./box_select_worker.js", import.meta.url), {
+      type: "module",
+    });
+  }
+  return boxSelectWorker;
+}
+
+function facesInScreenBoxAsync(x0, y0, x1, y1, frontOnly) {
+  if (faceCount > 50_000) {
+    return Promise.resolve(gpuFacesInScreenBox(x0, y0, x1, y1));
+  }
+  const rect = canvas.getBoundingClientRect();
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  const viewDir = new THREE.Vector3();
+  camera.getWorldDirection(viewDir);
+  viewDir.negate();
+  camera.updateMatrixWorld();
+  const viewMatrix = camera.matrixWorldInverse.elements.slice();
+  const projMatrix = camera.projectionMatrix.elements.slice();
+  const worker = ensureBoxWorker();
+  return new Promise((resolve) => {
+    const onMsg = (ev) => {
+      worker.removeEventListener("message", onMsg);
+      resolve(ev.data.picked);
+    };
+    worker.addEventListener("message", onMsg);
+    worker.postMessage({
+      centroids,
+      faceNormals,
+      faceCount,
+      viewMatrix,
+      projMatrix,
+      rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+      minX,
+      maxX,
+      minY,
+      maxY,
+      frontOnly,
+      viewDir: [viewDir.x, viewDir.y, viewDir.z],
+    });
+  });
+}
+
+/** Sync fallback for tests / benchmark hooks */
+function facesInScreenBox(x0, y0, x1, y1, frontOnly) {
+  const rect = canvas.getBoundingClientRect();
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxY = Math.max(y0, y1);
+  const picked = [];
+  const viewDir = new THREE.Vector3();
+  camera.getWorldDirection(viewDir);
+  viewDir.negate();
+  for (let f = 0; f < faceCount; f++) {
+    _vec.set(centroids[f * 3], centroids[f * 3 + 1], centroids[f * 3 + 2]);
+    _ndc.copy(_vec).project(camera);
+    const sx = rect.left + ((_ndc.x + 1) / 2) * rect.width;
+    const sy = rect.top + ((1 - _ndc.y) / 2) * rect.height;
+    if (sx < minX || sx > maxX || sy < minY || sy > maxY) continue;
+    if (frontOnly) {
+      const nx = faceNormals[f * 3];
+      const ny = faceNormals[f * 3 + 1];
+      const nz = faceNormals[f * 3 + 2];
+      const dot = nx * viewDir.x + ny * viewDir.y + nz * viewDir.z;
+      if (dot <= 0) continue;
+    }
+    picked.push(f);
+  }
+  return picked;
+}
+
+canvas.addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0 || ev.shiftKey) return;
+  boxDrag = { x0: ev.clientX, y0: ev.clientY, x1: ev.clientX, y1: ev.clientY };
+  boxOverlay.classList.remove("hidden");
+  clientToOverlayRect(boxDrag.x0, boxDrag.y0, boxDrag.x1, boxDrag.y1);
+});
+
+canvas.addEventListener("pointermove", (ev) => {
+  if (!boxDrag) {
+    updateHover(ev);
+    return;
+  }
+  boxDrag.x1 = ev.clientX;
+  boxDrag.y1 = ev.clientY;
+  clientToOverlayRect(boxDrag.x0, boxDrag.y0, boxDrag.x1, boxDrag.y1);
+});
+
+canvas.addEventListener("pointerup", async (ev) => {
+  if (boxDrag) {
+    const frontOnly = document.getElementById("front-facing").checked;
+    const dx = Math.abs(boxDrag.x1 - boxDrag.x0);
+    const dy = Math.abs(boxDrag.y1 - boxDrag.y0);
+    if (dx > 4 && dy > 4) {
+      const t0 = performance.now();
+      const faces = await facesInScreenBoxAsync(
+        boxDrag.x0,
+        boxDrag.y0,
+        boxDrag.x1,
+        boxDrag.y1,
+        frontOnly,
+      );
+      window.__lastBoxSelectMs = performance.now() - t0;
+      setSelectedFaces(faces, "replace");
+      suppressClick = true;
+    }
+    boxDrag = null;
+    boxOverlay.classList.add("hidden");
+    return;
+  }
+});
+
+canvas.addEventListener("click", (ev) => {
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
+  pickFace(ev, ev.shiftKey);
+});
+
+async function updateHover(ev) {
+  if (!mesh) return;
+  const t0 = performance.now();
+  const hit = raycastAt(ev);
+  window.__lastHoverPickMs = performance.now() - t0;
+  if (!hit) {
+    hoverEl.textContent = "Hover a face";
+    return;
+  }
+  const faceId = hit.faceIndex;
+  const pt = hit.point;
+  const n = hit.face.normal;
+  hoverEl.textContent =
+    `face ${faceId}\n` +
+    `pos ${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}, ${pt.z.toFixed(2)} mm\n` +
+    `normal ${n.x.toFixed(3)}, ${n.y.toFixed(3)}, ${n.z.toFixed(3)}\n` +
+    `wall …`;
+
+  const now = performance.now();
+  if (window.__skipWallHover || now - wallThrottle < 200) return;
+  wallThrottle = now;
+  const ctrl = new AbortController();
+  if (wallAbort) wallAbort.abort();
+  wallAbort = ctrl;
+  try {
+    const w = await fetch("/api/wall_thickness", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        point: [pt.x, pt.y, pt.z],
+        normal: [n.x, n.y, n.z],
+      }),
+      signal: ctrl.signal,
+    }).then((r) => r.json());
+    const wall = w.value_mm != null ? `${w.value_mm} mm` : "n/a";
+    if (!ctrl.signal.aborted) {
+      hoverEl.textContent =
+        `face ${faceId}\n` +
+        `pos ${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}, ${pt.z.toFixed(2)} mm\n` +
+        `normal ${n.x.toFixed(3)}, ${n.y.toFixed(3)}, ${n.z.toFixed(3)}\n` +
+        `wall ${wall}`;
+    }
+  } catch {
+    /* aborted or offline */
+  }
+}
+
+function raycastAt(ev) {
+  const rect = canvas.getBoundingClientRect();
+  const x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+  const y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
+  const hits = raycaster.intersectObject(mesh, false);
+  return hits[0] || null;
+}
+
+function pickFace(ev, toggle) {
+  const hit = raycastAt(ev);
+  if (!hit) return;
+  setSelectedFaces([hit.faceIndex], toggle ? "toggle" : "replace");
+}
+
+function cameraPayload() {
+  return {
+    position: [camera.position.x, camera.position.y, camera.position.z],
+    target: [controls.target.x, controls.target.y, controls.target.z],
+    fov_deg: camera.fov,
+  };
+}
+
+function collectParams() {
+  const op = opSelect.value;
+  const spec = info.op_ui[op];
+  const params = {};
+  for (const f of spec.fields) {
+    const el = document.getElementById(`param-${f.key}`);
+    if (!el) continue;
+    if (f.type === "bool") params[f.key] = el.checked;
+    else params[f.key] = Number(el.value);
+  }
+  return params;
+}
+
+function buildChangeRequest() {
+  const face_ids = Array.from(selected).sort((a, b) => a - b);
+  const params = collectParams();
+  const op = opSelect.value;
+  const engineParams = { ...params };
+  if (op === "mirror") {
+    engineParams.plane_normal = [
+      params.plane_normal_x ?? 1,
+      params.plane_normal_y ?? 0,
+      params.plane_normal_z ?? 0,
+    ];
+    delete engineParams.plane_normal_x;
+    delete engineParams.plane_normal_y;
+    delete engineParams.plane_normal_z;
+  }
+  return {
+    schema_version: 1,
+    source_file_sha256: sourceHash,
+    op,
+    params: engineParams,
+    selection: { face_ids, transition_band_mm: 0.5 },
+    camera: cameraPayload(),
+    note: document.getElementById("note").value || "",
+    parent_variant_id: parentVariantId,
+  };
+}
+
+document.getElementById("btn-export").onclick = async () => {
+  const doc = buildChangeRequest();
+  const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "change_request.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  window.__lastExport = doc;
+};
+
+document.getElementById("btn-apply").onclick = async () => {
+  const doc = buildChangeRequest();
+  const res = await fetch("/api/apply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ change_request: doc }),
+  }).then((r) => r.json());
+  if (res.error) {
+    alert(res.error);
+    return;
+  }
+  document.getElementById("report-panel").classList.remove("hidden");
+  document.getElementById("report-text").textContent = JSON.stringify(res.report, null, 2);
+  document.getElementById("download-3mf").href = res.download_3mf;
+  parentVariantId = res.variant_id || parentVariantId;
+  await loadResultGhost(res.job_id);
+  await reloadMeshFromServer();
+  await refreshVariants();
+};
+
+async function loadResultGhost(jobId) {
+  const buf = await fetch(`/api/result_mesh?id=${jobId}&kind=after`).then((r) => r.arrayBuffer());
+  const { vertices, faces } = unpackMeshBinary(buf);
+  const geo = buildGeometry(vertices, faces);
+  if (ghostMesh) {
+    scene.remove(ghostMesh);
+    ghostMesh.geometry.dispose();
+    ghostMesh.material.dispose();
+  }
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x44ffaa,
+    transparent: true,
+    opacity: 0.35,
+    depthWrite: false,
+  });
+  ghostMesh = new THREE.Mesh(geo, mat);
+  scene.add(ghostMesh);
+}
+
+function rebuildParamFields(op) {
+  paramFields.innerHTML = "";
+  const spec = info.op_ui[op];
+  for (const f of spec.fields) {
+    const row = document.createElement("div");
+    row.className = "param-row";
+    const label = document.createElement("label");
+    label.textContent = f.label;
+    row.appendChild(label);
+    if (f.type === "bool") {
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.id = `param-${f.key}`;
+      cb.checked = Boolean(f.default);
+      row.appendChild(cb);
+    } else {
+      const num = document.createElement("input");
+      num.type = "number";
+      num.id = `param-${f.key}`;
+      num.min = f.min;
+      num.max = f.max;
+      num.step = f.step;
+      num.value = f.default;
+      const range = document.createElement("input");
+      range.type = "range";
+      range.min = f.min;
+      range.max = f.max;
+      range.step = f.step;
+      range.value = f.default;
+      range.oninput = () => {
+        num.value = range.value;
+      };
+      num.oninput = () => {
+        range.value = num.value;
+      };
+      row.appendChild(num);
+      row.appendChild(range);
+    }
+    paramFields.appendChild(row);
+  }
+}
+
+opSelect.onchange = () => rebuildParamFields(opSelect.value);
+
+async function refreshVariants() {
+  const idx = await fetch("/api/variants").then((r) => r.json());
+  variantTree.innerHTML = "";
+  const variants = idx.variants || {};
+  for (const [id, rec] of Object.entries(variants)) {
+    const li = document.createElement("li");
+    li.textContent = `${id.slice(0, 8)} parent=${rec.parent_id || "root"}`;
+    if (id === parentVariantId) li.classList.add("active");
+    li.onclick = async () => {
+      parentVariantId = id;
+      await fetch("/api/parent_variant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parent_variant_id: id }),
+      });
+      await fetch("/api/switch_variant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ variant_id: id }),
+      });
+      await reloadMeshFromServer();
+      await refreshVariants();
+    };
+    variantTree.appendChild(li);
+  }
+}
+
+document.getElementById("btn-branch").onclick = async () => {
+  await fetch("/api/parent_variant", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ parent_variant_id: parentVariantId }),
+  });
+};
+
+async function reloadMeshFromServer() {
+  const buf = await fetch("/api/mesh").then((r) => r.arrayBuffer());
+  loadMeshBuffer(buf);
+}
+
+function loadMeshBuffer(buffer) {
+  const { vertices, faces, faceCount: nf } = unpackMeshBinary(buffer);
+  faceCount = nf;
+  if (mesh) {
+    scene.remove(mesh);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+  const geo = buildGeometry(vertices, faces);
+  const colors = new Float32Array(nf * 3 * 3);
+  colors.fill(0.35);
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.85 }),
+  );
+  scene.add(mesh);
+  computeFaceData(geo);
+  if (idPickMesh) {
+    idPickScene.remove(idPickMesh);
+    idPickMesh.geometry.dispose();
+  }
+  idPickMesh = new THREE.Mesh(geo, idPickMaterial);
+  idPickScene.add(idPickMesh);
+  if (faceCount > 500_000) {
+    renderer.setPixelRatio(1);
+  }
+  selected = new Set();
+  selectionMask.fill(0);
+  selCountEl.textContent = "0";
+  geo.computeBoundingBox();
+  const box = geo.boundingBox;
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+  controls.target.copy(center);
+  const dist = size.length() * 1.2;
+  camera.position.copy(center).add(new THREE.Vector3(dist, dist * 0.7, dist));
+  controls.update();
+}
+
+async function boot() {
+  info = await fetch("/api/info").then((r) => r.json());
+  sourceHash = info.source_file_sha256;
+  parentVariantId = info.parent_variant_id;
+  meshMeta.textContent = `${info.triangle_count.toLocaleString()} tris · ${info.mesh_path}`;
+  for (const op of info.ops) {
+    const opt = document.createElement("option");
+    opt.value = op;
+    opt.textContent = info.op_ui[op].label || op;
+    opSelect.appendChild(opt);
+  }
+  rebuildParamFields(info.ops[0]);
+  await reloadMeshFromServer();
+  await refreshVariants();
+  resize();
+  window.__viewerReady = true;
+  if (window.__benchmarkHooks) window.__benchmarkHooks.onReady();
+}
+
+let lastFrame = performance.now();
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+  const now = performance.now();
+  window.__lastFrameMs = now - lastFrame;
+  lastFrame = now;
+}
+animate();
+
+boot();
+
+export { facesInScreenBox, faceCount, buildChangeRequest, reloadMeshFromServer };
