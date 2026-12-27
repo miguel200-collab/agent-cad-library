@@ -25,20 +25,21 @@ def test_viewer_api_apply_matches_cli(tmp_path: Path):
             "note": "parity",
         }
         body = json.dumps({"change_request": change}).encode("utf-8")
+        host_hdr = f"127.0.0.1:{server.server_address[1]}"
         req = urllib.request.Request(
             f"{url}api/apply",
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers={"Host": host_hdr, "Content-Type": "application/json"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=120) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         assert "error" not in data
-        job_id = data["job_id"]
+        stl_tok = data["tokens"]["result_stl"]
 
         cli_out = tmp_path / "cli"
         apply_change(stl, change, cli_out)
-        api_stl = _state.session_dir / job_id / "out.stl"
-        assert cli_out.joinpath("out.stl").read_bytes() == api_stl.read_bytes()
+        api_stl = _state.assets.read_bytes(stl_tok)
+        assert cli_out.joinpath("out.stl").read_bytes() == api_stl
     finally:
         server.shutdown()

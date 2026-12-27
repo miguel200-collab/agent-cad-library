@@ -46,3 +46,15 @@ def subdivided_sphere(tri_target: int) -> trimesh.Trimesh:
         if len(m.faces) > tri_target * 1.5:
             break
     return m
+
+
+def subdivided_sphere_near(tri_target: int, *, max_over: float = 1.08) -> trimesh.Trimesh:
+    """Subdivide until face count is within max_over of tri_target."""
+    m = trimesh.creation.icosphere(subdivisions=2, radius=10.0)
+    while len(m.faces) < tri_target:
+        m = m.subdivide()
+        if len(m.faces) >= tri_target and len(m.faces) <= tri_target * max_over:
+            break
+        if len(m.faces) > tri_target * max_over:
+            break
+    return m

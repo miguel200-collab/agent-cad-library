@@ -39,6 +39,11 @@ const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000);
 camera.position.set(80, 60, 80);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
+controls.mouseButtons = {
+  LEFT: null,
+  MIDDLE: THREE.MOUSE.DOLLY,
+  RIGHT: THREE.MOUSE.ROTATE,
+};
 
 const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.9);
 scene.add(hemi);
@@ -98,18 +103,21 @@ function attachFaceIds(geo) {
   geo.setAttribute("aFaceId", new THREE.BufferAttribute(faceIds, 1));
 }
 
-function buildGeometry(vertices, faces) {
+function buildGeometry(vertices, faces, profile = null) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(vertices.slice(), 3));
   geo.setIndex(new THREE.BufferAttribute(faces.slice(), 1));
   geo.computeVertexNormals();
   attachFaceIds(geo);
+  const tBvh = performance.now();
   geo.computeBoundsTree({ lazyGeneration: false });
+  if (profile) profile.bvhMs = performance.now() - tBvh;
   return geo;
 }
 
-function gpuFacesInScreenBox(x0, y0, x1, y1) {
+function gpuFacesInScreenBox(x0, y0, x1, y1, frontOnly = true) {
   if (!idPickMesh) return [];
+  idPickMaterial.side = frontOnly ? THREE.FrontSide : THREE.DoubleSide;
   const rect = canvas.getBoundingClientRect();
   const minX = Math.min(x0, x1) - rect.left;
   const maxX = Math.max(x0, x1) - rect.left;
@@ -176,20 +184,24 @@ function computeFaceData(geo) {
   selectionMask = new Uint8Array(nf);
 }
 
-function refreshSelectionColors() {
+function refreshSelectionColors(prevMask = null) {
   if (!mesh) return;
+  const t0 = performance.now();
   const colors = mesh.geometry.attributes.color;
   const nf = faceCount;
   for (let f = 0; f < nf; f++) {
-    const on = selectionMask[f] === 1;
-    const c = on ? 1.0 : 0.35;
+    const now = selectionMask[f];
+    if (prevMask && prevMask[f] === now) continue;
+    const c = now ? 1.0 : 0.35;
     const i = f * 9;
     for (let k = 0; k < 9; k++) colors.array[i + k] = c;
   }
   colors.needsUpdate = true;
+  window.__lastSelectionHighlightMs = performance.now() - t0;
 }
 
 function setSelectedFaces(ids, mode = "replace") {
+  const prev = new Uint8Array(selectionMask);
   if (mode === "replace") {
     selectionMask.fill(0);
     selected.clear();
@@ -211,12 +223,13 @@ function setSelectedFaces(ids, mode = "replace") {
     }
   }
   selCountEl.textContent = String(selected.size);
-  refreshSelectionColors();
+  refreshSelectionColors(prev);
 }
 
 document.getElementById("btn-clear").onclick = () => setSelectedFaces([], "replace");
 
 document.getElementById("btn-invert").onclick = () => {
+  const prev = new Uint8Array(selectionMask);
   for (let f = 0; f < faceCount; f++) {
     selectionMask[f] = selectionMask[f] ? 0 : 1;
   }
@@ -225,12 +238,11 @@ document.getElementById("btn-invert").onclick = () => {
     if (selectionMask[f]) selected.add(f);
   }
   selCountEl.textContent = String(selected.size);
-  refreshSelectionColors();
+  refreshSelectionColors(prev);
 };
 
 /** Box select state */
 let boxDrag = null;
-let suppressClick = false;
 
 function clientToOverlayRect(x0, y0, x1, y1) {
   const rect = canvas.getBoundingClientRect();
@@ -254,8 +266,9 @@ function ensureBoxWorker() {
 }
 
 function facesInScreenBoxAsync(x0, y0, x1, y1, frontOnly) {
-  if (faceCount > 50_000) {
-    return Promise.resolve(gpuFacesInScreenBox(x0, y0, x1, y1));
+  const gpuMin = window.__gpuBoxThreshold ?? 50_000;
+  if (faceCount > gpuMin) {
+    return Promise.resolve(gpuFacesInScreenBox(x0, y0, x1, y1, frontOnly));
   }
   const rect = canvas.getBoundingClientRect();
   const minX = Math.min(x0, x1);
@@ -352,9 +365,13 @@ canvas.addEventListener("pointerup", async (ev) => {
         boxDrag.y1,
         frontOnly,
       );
-      window.__lastBoxSelectMs = performance.now() - t0;
+      window.__lastBoxSelectComputeMs = performance.now() - t0;
+      const tVis = performance.now();
       setSelectedFaces(faces, "replace");
-      suppressClick = true;
+      window.__lastSelectionVisibleMs = performance.now() - tVis + (window.__lastSelectionHighlightMs || 0);
+      window.__lastBoxSelectMs =
+        (window.__lastBoxSelectComputeMs || 0) + (window.__lastSelectionHighlightMs || 0);
+      boxDrag.didSelect = true;
     }
     boxDrag = null;
     boxOverlay.classList.add("hidden");
@@ -363,10 +380,6 @@ canvas.addEventListener("pointerup", async (ev) => {
 });
 
 canvas.addEventListener("click", (ev) => {
-  if (suppressClick) {
-    suppressClick = false;
-    return;
-  }
   pickFace(ev, ev.shiftKey);
 });
 
@@ -375,6 +388,9 @@ async function updateHover(ev) {
   const t0 = performance.now();
   const hit = raycastAt(ev);
   window.__lastHoverPickMs = performance.now() - t0;
+  if (!window.__hoverSamples) window.__hoverSamples = [];
+  window.__hoverSamples.push(window.__lastHoverPickMs);
+  if (window.__hoverSamples.length > 24) window.__hoverSamples.shift();
   if (!hit) {
     hoverEl.textContent = "Hover a face";
     return;
@@ -502,17 +518,19 @@ document.getElementById("btn-apply").onclick = async () => {
     alert(res.error);
     return;
   }
+  window.__lastApply = res;
   document.getElementById("report-panel").classList.remove("hidden");
   document.getElementById("report-text").textContent = JSON.stringify(res.report, null, 2);
   document.getElementById("download-3mf").href = res.download_3mf;
   parentVariantId = res.variant_id || parentVariantId;
-  await loadResultGhost(res.job_id);
+  await loadResultGhost(res.tokens?.before_mesh);
   await reloadMeshFromServer();
   await refreshVariants();
 };
 
-async function loadResultGhost(jobId) {
-  const buf = await fetch(`/api/result_mesh?id=${jobId}&kind=after`).then((r) => r.arrayBuffer());
+async function loadResultGhost(beforeToken) {
+  if (!beforeToken) return;
+  const buf = await fetch(`/api/result_mesh?token=${beforeToken}`).then((r) => r.arrayBuffer());
   const { vertices, faces } = unpackMeshBinary(buf);
   const geo = buildGeometry(vertices, faces);
   if (ghostMesh) {
@@ -574,15 +592,24 @@ function rebuildParamFields(op) {
 
 opSelect.onchange = () => rebuildParamFields(opSelect.value);
 
-async function refreshVariants() {
-  const idx = await fetch("/api/variants").then((r) => r.json());
-  variantTree.innerHTML = "";
-  const variants = idx.variants || {};
+function buildVariantTree(variants) {
+  const children = new Map();
+  const roots = [];
   for (const [id, rec] of Object.entries(variants)) {
+    const pid = rec.parent_id;
+    if (!pid) roots.push(id);
+    else {
+      if (!children.has(pid)) children.set(pid, []);
+      children.get(pid).push(id);
+    }
+  }
+  function renderNode(id, depth) {
     const li = document.createElement("li");
-    li.textContent = `${id.slice(0, 8)} parent=${rec.parent_id || "root"}`;
+    li.style.paddingLeft = `${depth * 12}px`;
+    li.textContent = id.slice(0, 8);
     if (id === parentVariantId) li.classList.add("active");
-    li.onclick = async () => {
+    li.onclick = async (ev) => {
+      ev.stopPropagation();
       parentVariantId = id;
       await fetch("/api/parent_variant", {
         method: "POST",
@@ -598,7 +625,15 @@ async function refreshVariants() {
       await refreshVariants();
     };
     variantTree.appendChild(li);
+    for (const kid of children.get(id) || []) renderNode(kid, depth + 1);
   }
+  for (const r of roots) renderNode(r, 0);
+}
+
+async function refreshVariants() {
+  const idx = await fetch("/api/variants").then((r) => r.json());
+  variantTree.innerHTML = "";
+  buildVariantTree(idx.variants || {});
 }
 
 document.getElementById("btn-branch").onclick = async () => {
@@ -610,19 +645,31 @@ document.getElementById("btn-branch").onclick = async () => {
 };
 
 async function reloadMeshFromServer() {
+  const profile = {};
+  const tFetch = performance.now();
   const buf = await fetch("/api/mesh").then((r) => r.arrayBuffer());
-  loadMeshBuffer(buf);
+  profile.fetchMs = performance.now() - tFetch;
+  loadMeshBuffer(buf, profile);
+  const tFrame = performance.now();
+  renderer.render(scene, camera);
+  profile.firstFrameMs = performance.now() - tFrame;
+  window.__profile = profile;
 }
 
-function loadMeshBuffer(buffer) {
+function loadMeshBuffer(buffer, profile = null) {
+  const tParse = performance.now();
   const { vertices, faces, faceCount: nf } = unpackMeshBinary(buffer);
+  if (profile) profile.parseMs = performance.now() - tParse;
   faceCount = nf;
   if (mesh) {
     scene.remove(mesh);
     mesh.geometry.dispose();
     mesh.material.dispose();
   }
-  const geo = buildGeometry(vertices, faces);
+  const prof = profile || {};
+  const tGeo = performance.now();
+  const geo = buildGeometry(vertices, faces, prof);
+  prof.uploadMs = performance.now() - tGeo;
   const colors = new Float32Array(nf * 3 * 3);
   colors.fill(0.35);
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
@@ -687,5 +734,23 @@ function animate() {
 animate();
 
 boot();
+
+window.facesInScreenBox = facesInScreenBox;
+window.facesInScreenBoxAsync = facesInScreenBoxAsync;
+window.gpuFacesInScreenBox = gpuFacesInScreenBox;
+window.__controls = controls;
+window.__renderer = renderer;
+window.__scene = scene;
+window.__camera = camera;
+window.__orbitStep = () => {
+  const off = new THREE.Vector3().subVectors(camera.position, controls.target);
+  const sph = new THREE.Spherical().setFromVector3(off);
+  sph.theta -= 0.06;
+  off.setFromSpherical(sph);
+  camera.position.copy(controls.target).add(off);
+  controls.update();
+  renderer.render(scene, camera);
+  return window.__lastFrameMs;
+};
 
 export { facesInScreenBox, faceCount, buildChangeRequest, reloadMeshFromServer };

@@ -8,5 +8,8 @@ loop_acceptance	IoU 0.66 documented when checks pass	~12k mm3 arm stock delta vs
 viewer_bundle	vite build into point_change/static	no CDN; wheel includes static via hatch force-include
 viewer_face_ids	PCMV binary mesh wire format	same canonical indices as engine apply
 viewer_picking	BVH raycast hover; GPU id-buffer box select over 50k tris	O(n) CPU box cull failed at 2M; hover stays sub-ms
+viewer_security	opaque session tokens + Host allowlist	no path from client id to filesystem; DNS rebinding blocked
+viewer_selection_highlight	diff-only vertex color upload	selection visible was O(n) color touch every box select
+viewer_input	left box select right orbit	prevent orbit fighting box drag
 viewer_apply_api	ThreadingHTTPServer not new deps	offline local tool; apply reuses apply_change
 part_cards_deferred	selection keeps part+card_hash fields only	viewer exports face_ids until next PR

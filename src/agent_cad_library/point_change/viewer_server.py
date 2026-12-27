@@ -24,6 +24,7 @@ from agent_cad_library.point_change.op_ui_schema import (
     viewer_params_to_engine,
 )
 from agent_cad_library.point_change.variants import VariantStore
+from agent_cad_library.point_change.viewer_security import SessionAssets, enforce_local_request
 from agent_cad_library.point_change.wall_sample import wall_thickness_at_point
 
 STATIC_ROOT = Path(__file__).resolve().parent / "static"
@@ -35,11 +36,17 @@ class ViewerState:
         mesh_path: Path,
         variant_store: VariantStore | None,
         session_dir: Path,
+        *,
+        bind_host: str = "127.0.0.1",
+        port: int = 8765,
     ) -> None:
         self.mesh_path = mesh_path.resolve()
         self.source_hash = file_sha256(self.mesh_path)
         self.variant_store = variant_store
         self.session_dir = session_dir
+        self.assets = SessionAssets(session_dir)
+        self.bind_host = bind_host
+        self.port = port
         self.parent_variant_id: str | None = None
         self.active_mesh_path = self.mesh_path
         self._lock = threading.Lock()
@@ -88,11 +95,21 @@ def make_handler(state: ViewerState):  # noqa: C901
         def log_message(self, fmt: str, *args: Any) -> None:
             return
 
+        def _guard_local(self) -> bool:
+            if enforce_local_request(self, bind_host=state.bind_host, port=state.port):
+                return True
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return False
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
             if path.startswith("/api/"):
+                if not self._guard_local():
+                    return
                 return self._api_get(path, parsed.query)
+            if not self._guard_local():
+                return
             return self._static_get(path)
 
         def do_POST(self) -> None:
@@ -100,7 +117,20 @@ def make_handler(state: ViewerState):  # noqa: C901
             if not parsed.path.startswith("/api/"):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
+            if not self._guard_local():
+                return
             self._api_post(parsed.path)
+
+        def _send_session_file(self, token: str, content_type: str) -> None:
+            try:
+                data = state.assets.read_bytes(token)
+            except KeyError:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            except PermissionError:
+                self.send_error(HTTPStatus.FORBIDDEN)
+                return
+            _send_bytes(self, data, content_type)
 
         def _api_get(self, path: str, query: str) -> None:
             qs = parse_qs(query)
@@ -118,22 +148,25 @@ def make_handler(state: ViewerState):  # noqa: C901
                 schema_path = Path(__file__).resolve().parents[3] / "schemas" / "change_request.v1.json"
                 return _send_json(self, json.loads(schema_path.read_text(encoding="utf-8")))
             if path == "/api/download":
-                job = qs.get("id", [""])[0]
-                fpath = state.session_dir / job / "out.3mf"
-                if not fpath.is_file():
-                    self.send_error(HTTPStatus.NOT_FOUND)
+                token = qs.get("token", [""])[0]
+                if not token:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
                     return
-                data = fpath.read_bytes()
-                _send_bytes(self, data, "application/vnd.ms-package.3dmanufacturing-3dmodel+xml")
-                return
+                return self._send_session_file(
+                    token, "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
+                )
             if path == "/api/result_mesh":
-                job = qs.get("id", [""])[0]
-                kind = qs.get("kind", ["after"])[0]
-                fpath = state.session_dir / job / f"{kind}.pcm"
-                if not fpath.is_file():
-                    self.send_error(HTTPStatus.NOT_FOUND)
+                token = qs.get("token", [""])[0]
+                if not token:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
                     return
-                return _send_bytes(self, fpath.read_bytes(), "application/octet-stream")
+                return self._send_session_file(token, "application/octet-stream")
+            if path == "/api/result_stl":
+                token = qs.get("token", [""])[0]
+                if not token:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
+                    return
+                return self._send_session_file(token, "application/octet-stream")
             self.send_error(HTTPStatus.NOT_FOUND)
 
         def _api_post(self, path: str) -> None:
@@ -181,44 +214,57 @@ def make_handler(state: ViewerState):  # noqa: C901
             out_dir.mkdir(parents=True, exist_ok=True)
 
             from agent_cad_library.point_change.mesh_binary import pack_mesh_binary
-            from agent_cad_library.point_change.mesh_io import load_mesh, mesh_to_canonical
+            from agent_cad_library.point_change.mesh_io import mesh_to_canonical
 
-            before = load_mesh(state.active_mesh_path, process=False)
-            vb, fb = mesh_to_canonical(before)
-            (out_dir / "before.pcm").write_bytes(pack_mesh_binary(vb, fb))
+            try:
+                before = load_mesh(state.active_mesh_path, process=False)
+                vb, fb = mesh_to_canonical(before)
+                (out_dir / "before.pcm").write_bytes(pack_mesh_binary(vb, fb))
 
-            mesh_for_apply = state.active_mesh_path
+                mesh_for_apply = state.active_mesh_path
 
-            params = change.get("params", {})
-            if isinstance(params, dict) and change.get("op"):
-                change["params"] = viewer_params_to_engine(change["op"], params)
+                params = change.get("params", {})
+                if isinstance(params, dict) and change.get("op"):
+                    change["params"] = viewer_params_to_engine(change["op"], params)
 
-            store = state.variant_store
-            res = apply_change(
-                mesh_for_apply,
-                change,
-                out_dir,
-                variant_store=store,
-                align_bed=True,
-            )
-            after = load_mesh(out_dir / "out.stl", process=False)
-            va, fa = mesh_to_canonical(after)
-            (out_dir / "after.pcm").write_bytes(pack_mesh_binary(va, fa))
+                store = state.variant_store
+                res = apply_change(
+                    mesh_for_apply,
+                    change,
+                    out_dir,
+                    variant_store=store,
+                    align_bed=True,
+                )
+                after = load_mesh(out_dir / "out.stl", process=False)
+                va, fa = mesh_to_canonical(after)
+                (out_dir / "after.pcm").write_bytes(pack_mesh_binary(va, fa))
 
-            if res.get("variant_id"):
-                state.parent_variant_id = res["variant_id"]
-                with state._lock:
-                    state.active_mesh_path = out_dir / "out.stl"
+                if res.get("variant_id"):
+                    state.parent_variant_id = res["variant_id"]
+                    with state._lock:
+                        state.active_mesh_path = out_dir / "out.stl"
 
-            payload = {
-                "job_id": job_id,
-                "compact": res["compact"],
-                "report": res["report_data"],
-                "variant_id": res.get("variant_id"),
-                "stl_path": res["stl"],
-                "download_3mf": f"/api/download?id={job_id}",
-            }
-            return _send_json(self, payload)
+                token_before = state.assets.register(out_dir / "before.pcm")
+                token_after = state.assets.register(out_dir / "after.pcm")
+                token_3mf = state.assets.register(out_dir / "out.3mf")
+                token_stl = state.assets.register(out_dir / "out.stl")
+
+                payload = {
+                    "job_id": job_id,
+                    "compact": res["compact"],
+                    "report": res["report_data"],
+                    "variant_id": res.get("variant_id"),
+                    "tokens": {
+                        "before_mesh": token_before,
+                        "after_mesh": token_after,
+                        "download_3mf": token_3mf,
+                        "result_stl": token_stl,
+                    },
+                    "download_3mf": f"/api/download?token={token_3mf}",
+                }
+                return _send_json(self, payload)
+            except Exception as exc:
+                return _send_json(self, {"error": str(exc)}, status=400)
 
         def _static_get(self, path: str) -> None:
             if path in ("/", ""):
@@ -251,7 +297,7 @@ def serve_viewer(
 
     session_dir = Path(tempfile.mkdtemp(prefix="point-change-view-"))
     store = VariantStore(variant_store) if variant_store else VariantStore(session_dir / "variants")
-    state = ViewerState(mesh_path, store, session_dir)
+    state = ViewerState(mesh_path, store, session_dir, bind_host=host, port=port)
 
     if not (STATIC_ROOT / "index.html").is_file():
         raise FileNotFoundError(
@@ -260,7 +306,8 @@ def serve_viewer(
 
     Handler = make_handler(state)
     server = ThreadingHTTPServer((host, port), Handler)
-    url = f"http://{host}:{port}/"
+    state.port = server.server_address[1]
+    url = f"http://{host}:{state.port}/"
     print(f"Point-change viewer: {url}")
     print(f"Mesh: {mesh_path}")
     try:
@@ -280,10 +327,12 @@ def serve_viewer_background(
     mesh_path = Path(mesh_path)
     session_dir = Path(tempfile.mkdtemp(prefix="point-change-view-"))
     store = VariantStore(variant_store) if variant_store else VariantStore(session_dir / "variants")
-    state = ViewerState(mesh_path, store, session_dir)
+    state = ViewerState(mesh_path, store, session_dir, bind_host=host, port=port or 0)
     Handler = make_handler(state)
     server = ThreadingHTTPServer((host, port), Handler)
-    host, port = server.server_address
+    bind_host, bound_port = server.server_address
+    state.bind_host = bind_host
+    state.port = bound_port
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    return server, state, f"http://{host}:{port}/"
+    return server, state, f"http://{bind_host}:{bound_port}/"

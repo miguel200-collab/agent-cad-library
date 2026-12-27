@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-OUT = Path("/opt/cursor/artifacts")
+OUT = REPO / "docs" / "viewer"
 sys.path.insert(0, str(REPO / "tests"))
 
 

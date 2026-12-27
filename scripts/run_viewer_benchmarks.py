@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless Playwright benchmarks for the point-change viewer."""
+"""Headless Playwright benchmarks with per-stage viewer timings."""
 
 from __future__ import annotations
 
@@ -16,34 +16,36 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tests"))
 
 
-def _write_mesh(tris: int, path: Path) -> int:
-    from fixtures.mesh_generators import subdivided_sphere
-    m = subdivided_sphere(tris)
+def _write_mesh(tris: int, path: Path, *, near: bool = False) -> int:
+    from fixtures.mesh_generators import subdivided_sphere, subdivided_sphere_near
+
+    m = subdivided_sphere_near(tris) if near else subdivided_sphere(tris)
     m.export(path)
     return len(m.faces)
 
 
-def _wait_url(url: str, proc: subprocess.Popen[str], timeout: float = 120) -> None:
+def _wait_url(url: str, proc: subprocess.Popen[str], timeout: float = 600) -> None:
     t0 = time.time()
     while time.time() - t0 < timeout:
         if proc.poll() is not None:
             raise RuntimeError("viewer exited early")
         try:
-            urllib.request.urlopen(url, timeout=1)
+            urllib.request.urlopen(url, timeout=2)
             return
         except Exception:
-            time.sleep(0.2)
+            time.sleep(0.25)
     proc.kill()
     raise TimeoutError(url)
 
 
-def run_case(tris: int, port: int, quick: bool) -> dict:
-    if quick and tris > 50_000:
-        return {"target_tris": tris, "skipped": True}
+def run_case(label: str, tris: int, port: int, *, near: bool, quick: bool) -> dict:
+    heavy = tris >= 1_500_000
+    if quick and heavy:
+        return {"label": label, "target_tris": tris, "skipped": True}
 
     with tempfile.TemporaryDirectory() as td:
         stl = Path(td) / "mesh.stl"
-        actual = _write_mesh(tris, stl)
+        actual = _write_mesh(tris, stl, near=near)
         proc = subprocess.Popen(
             [
                 "uv",
@@ -62,63 +64,83 @@ def run_case(tris: int, port: int, quick: bool) -> dict:
         )
         url = f"http://127.0.0.1:{port}/"
         try:
-            _wait_url(url, proc)
+            t_server = time.perf_counter()
+            _wait_url(url, proc, timeout=900 if heavy else 120)
+            server_ready_ms = (time.perf_counter() - t_server) * 1000
+
             from playwright.sync_api import sync_playwright
 
             with sync_playwright() as p:
                 browser = p.chromium.launch(headless=True)
                 page = browser.new_page(viewport={"width": 1280, "height": 720})
-                page.set_default_timeout(600_000)
-                t_load = time.perf_counter()
+                page.set_default_timeout(900_000)
+                t_nav = time.perf_counter()
                 page.goto(url, wait_until="domcontentloaded")
-                page.wait_for_function("window.__viewerReady === true", timeout=600_000)
-                load_ms = (time.perf_counter() - t_load) * 1000
+                page.wait_for_function("window.__viewerReady === true", timeout=900_000)
+                nav_ms = (time.perf_counter() - t_nav) * 1000
+                profile = page.evaluate("() => window.__profile || {}")
                 page.evaluate("() => { window.__skipWallHover = true; }")
 
-                canvas = page.locator('[data-testid="viewport-canvas"]')
-                box = canvas.bounding_box()
-                assert box is not None
+                box = page.locator('[data-testid="viewport-canvas"]').bounding_box()
                 x0, y0 = box["x"] + 40, box["y"] + 40
                 x1, y1 = box["x"] + box["width"] - 40, box["y"] + box["height"] - 40
-                t_box = time.perf_counter()
                 page.mouse.move(x0, y0)
                 page.mouse.down()
                 page.mouse.move(x1, y1)
                 page.mouse.up()
-                page.wait_for_timeout(100)
-                box_ms = float(
-                    page.evaluate("() => window.__lastBoxSelectMs || 0") or 0
-                ) or (time.perf_counter() - t_box) * 1000
-
-                hover_samples = []
-                for i in range(5):
-                    hx = box["x"] + box["width"] * (0.3 + i * 0.08)
-                    hy = box["y"] + box["height"] * 0.5
-                    page.mouse.move(hx, hy)
-                    page.wait_for_timeout(40)
-                    hover_samples.append(
-                        float(page.evaluate("() => window.__lastHoverPickMs || 0") or 0)
-                    )
-
-                for _ in range(20):
-                    page.mouse.wheel(0, 30)
-                    page.wait_for_timeout(16)
-                orbit_frame_ms = page.evaluate(
-                    "() => window.__lastFrameMs || 0"
+                page.wait_for_timeout(80)
+                sel = page.evaluate(
+                    """() => ({
+                      compute: window.__lastBoxSelectComputeMs || 0,
+                      highlight: window.__lastSelectionHighlightMs || 0,
+                      visible: window.__lastSelectionVisibleMs || window.__lastBoxSelectMs || 0,
+                    })"""
                 )
 
+                for i in range(5):
+                    hx = box["x"] + box["width"] * (0.25 + i * 0.1)
+                    page.mouse.move(hx, box["y"] + box["height"] * 0.5)
+                    page.wait_for_timeout(25)
+                hover_med = page.evaluate(
+                    """() => {
+                      const s = window.__hoverSamples || [];
+                      if (!s.length) return window.__lastHoverPickMs || 0;
+                      const t = [...s].sort((a,b)=>a-b);
+                      return t[Math.floor(t.length/2)];
+                    }"""
+                )
+
+                orbit_frames = page.evaluate(
+                    """() => {
+                      const out = [];
+                      for (let i = 0; i < 30; i++) {
+                        out.push(window.__orbitStep() || 0);
+                      }
+                      return out;
+                    }"""
+                )
+                orbit_med = sorted(orbit_frames)[len(orbit_frames) // 2]
                 browser.close()
         finally:
             proc.terminate()
-            proc.wait(timeout=15)
+            proc.wait(timeout=30)
 
     return {
+        "label": label,
         "target_tris": tris,
         "actual_tris": actual,
-        "load_ms": round(load_ms, 1),
-        "box_select_ms": round(box_ms, 1),
-        "hover_ms_median": round(sorted(hover_samples)[len(hover_samples) // 2], 2),
-        "orbit_frame_ms": round(float(orbit_frame_ms), 2),
+        "server_ready_ms": round(server_ready_ms, 1),
+        "nav_until_ready_ms": round(nav_ms, 1),
+        "fetch_ms": profile.get("fetchMs", 0),
+        "parse_ms": profile.get("parseMs", 0),
+        "bvh_ms": profile.get("bvhMs", 0),
+        "gpu_upload_ms": profile.get("uploadMs", 0),
+        "first_frame_ms": profile.get("firstFrameMs", 0),
+        "selection_compute_ms": round(float(sel["compute"]), 2),
+        "selection_highlight_ms": round(float(sel["highlight"]), 2),
+        "selection_visible_ms": round(float(sel["visible"]), 2),
+        "hover_pick_median_ms": round(float(hover_med), 3),
+        "orbit_frame_median_ms": round(float(orbit_med), 2),
     }
 
 
@@ -128,13 +150,18 @@ def main() -> int:
     parser.add_argument("-o", "--output", default=str(REPO / "docs" / "viewer_benchmarks_report.json"))
     args = parser.parse_args()
 
-    targets = [10_000, 200_000, 2_000_000]
+    cases = [
+        ("20k", 20_000, False),
+        ("327k", 327_680, False),
+        ("~2M", 2_000_000, True),
+        ("5.24M", 5_242_880, False),
+    ]
     rows = []
-    port = 19200
-    for tris in targets:
+    port = 19300
+    for label, tris, near in cases:
         port += 1
-        print(f"benchmark {tris} tris...", flush=True)
-        rows.append(run_case(tris, port, args.quick))
+        print(f"benchmark {label} ({tris})...", flush=True)
+        rows.append(run_case(label, tris, port, near=near, quick=args.quick))
 
     out = Path(args.output)
     out.write_text(json.dumps({"cases": rows}, indent=2), encoding="utf-8")

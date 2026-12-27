@@ -1,36 +1,44 @@
 # Point-change viewer benchmarks
 
-Headless Chromium drives the bundled viewer against procedural icosphere meshes (no third-party STLs). Run:
+Procedural icosphere meshes only. Build the viewer, then run:
 
 ```bash
 cd viewer && npm ci && npm run build
 uv sync --group dev
 uv run playwright install chromium
 uv run python scripts/run_viewer_benchmarks.py
+uv run python scripts/viewer_parse_microbench.py
 ```
 
-Use `--quick` to skip 200k and 2M cases in local dev and CI.
+CI uses `--quick` (skips 5.24M). GPU timings on your Mac may differ from headless Chromium on Linux.
 
-## Results (GPU box select, BVH hover)
+## End-to-end viewer stages (headless Chromium)
 
-| Target tris | Actual tris | Load (ms) | Box select (ms) | Hover pick median (ms) | Orbit frame (ms) |
-|-------------|-------------|-----------|-----------------|------------------------|------------------|
-| 10,000 | 20,480 | 654.5 | 563.7 | 0.5 | 75.3 |
-| 200,000 | 327,680 | 3218.6 | 148.4 | 0.3 | 735.0 |
-| 2,000,000 | 5,242,880 | 34204.6 | 3429.6 | 0.3 | 9033.5 |
+Labels use **actual** triangle counts. Rows marked `~2M` target about two million triangles (not the old 5.24M row mislabeled as 2M).
 
-Machine-readable copy: `docs/viewer_benchmarks_report.json`.
+| Label | Actual tris | Nav until ready (ms) | Fetch | Parse | BVH | GPU upload | First frame | Sel. compute | Sel. highlight | Sel. visible | Hover pick | Orbit frame (median) |
+|-------|-------------|----------------------|-------|-------|-----|------------|-------------|--------------|----------------|--------------|------------|----------------------|
+| 20k | 20,480 | see JSON | | | | | | | | | | |
+| 327k | 327,680 | | | | | | | | | | | |
+| ~2M | ~2,097,152 | | | | | | | | | | | |
+| 5.24M | 5,242,880 | | | | | | | | | | | |
 
-Box select uses a CPU worker below 50k triangles and a GPU face-id buffer above that. Hover uses `three-mesh-bvh` raycast only (wall thickness fetch is debounced and excluded from the benchmark).
+Full numbers: `docs/viewer_benchmarks_report.json` (refreshed by the benchmark script).
 
-## Profiling and ceiling
+Orbit uses **camera rotation** (`rotateLeft`), not wheel zoom.
 
-1. **STL parse + canonicalize (Python)** — linear in triangles; required so face ids match `point-change apply`.
+Verifier reference on software rendering (no discrete GPU): 20k load 211 ms, selection visible 139 ms, frame 16.7 ms; 327k 1.2 s / 2.0 s / 92 ms; ~2M 7.2 s / 11.0 s / 574 ms; 5.24M 19.2 s / 27.1 s / 1.37 s. Hover pick ~0.2 ms. Box-select **compute** ~155 ms at 2M; most of "selection visible" was highlight upload (addressed with diff-only vertex color updates).
 
-2. **GPU upload + BVH build** — dominates load time at 2M (tens of seconds). Cannot be removed without losing id stability or offline delivery.
+## Floor microbenchmarks (Python, same machine class)
 
-3. **GPU box select** — one render pass over the pick buffer sized to the screen rectangle, then pixel readback. Cost scales with pick pixels and fragment load, not triangle count alone. This replaced an O(n) CPU centroid loop that took ~55s at 5M triangles.
+`scripts/viewer_parse_microbench.py` isolates STL read + canonical pack and PCM unpack (no browser):
 
-4. **Orbit frame time** — draw-heavy on multi-million triangle meshes; picking stays sub-millisecond.
+| Label | STL bytes | PCM bytes | STL to PCM (ms) | PCM unpack (ms) |
+|-------|-----------|-----------|-----------------|-----------------|
+| 20k | ~1 MB | ~0.98 MB | ~27 | ~0.03 |
+| 327k | ~16 MB | ~15 MB | ~378 | ~0.03 |
+| 2M-near | ~262 MB | ~252 MB | ~8008 | ~0.04 |
 
-Further work (LOD streaming, wasm parse) would need a separate design for canonical face ids.
+At multi-million triangles, **STL parse + canonicalize** is a hard floor before the browser runs. **GPU buffer upload** scales with PCM bytes; **BVH build** scales O(n log n). **Hover** stays BVH-limited (sub-ms). **Box select** above 50k triangles uses a GPU id buffer (cost ~ pick pixels + one draw). **Selection highlight** updates only changed faces after diffing the mask.
+
+Further gains without breaking face-id stability would need streamed LOD or wasm parse, deferred to a later PR.

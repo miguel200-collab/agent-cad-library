@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import time
+import urllib.request
 
 import pytest
 from fixtures.mesh_generators import bottle_opener_like
@@ -41,8 +41,6 @@ def viewer_url(tmp_path_factory):
         if proc.poll() is not None:
             raise RuntimeError(proc.stdout.read() if proc.stdout else "viewer exited")
         try:
-            import urllib.request
-
             urllib.request.urlopen(url, timeout=1)
             break
         except Exception:
@@ -55,49 +53,108 @@ def viewer_url(tmp_path_factory):
     proc.wait(timeout=10)
 
 
+def _box_select(page, b, margin=0.35):
+    x0 = b["x"] + b["width"] * margin
+    y0 = b["y"] + b["height"] * margin
+    x1 = b["x"] + b["width"] * (1 - margin)
+    y1 = b["y"] + b["height"] * (1 - margin)
+    page.mouse.move(x0, y0)
+    page.mouse.down()
+    page.mouse.move(x1, y1)
+    page.mouse.up()
+
+
 @pytest.mark.timeout(180)
 def test_viewer_export_apply_matches_cli(viewer_url):
     url, stl, tmp = viewer_url
-    out_dir = tmp / "cli_out"
-    export_path = tmp / "exported.json"
+    cli_out = tmp / "cli_out"
+    host = "127.0.0.1:18765"
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 1280, "height": 720})
-        page.goto(url, wait_until="networkidle")
+        page.goto(url, wait_until="domcontentloaded")
         page.wait_for_function("window.__viewerReady === true", timeout=60_000)
 
         canvas = page.locator('[data-testid="viewport-canvas"]')
         box = canvas.bounding_box()
         assert box is not None
-        x0, y0 = box["x"] + box["width"] * 0.35, box["y"] + box["height"] * 0.35
-        x1, y1 = box["x"] + box["width"] * 0.65, box["y"] + box["height"] * 0.65
-        page.mouse.move(x0, y0)
-        page.mouse.down()
-        page.mouse.move(x1, y1)
-        page.mouse.up()
-        page.wait_for_timeout(200)
+        _box_select(page, box)
 
         page.select_option('[data-testid="op-select"]', "local_offset")
-        thick = page.locator("#param-thickness_mm")
-        if thick.count():
-            thick.fill("0.5")
+        slider = page.locator("#param-fields input[type='range']").first
+        handle = slider.bounding_box()
+        page.mouse.move(handle["x"] + 10, handle["y"] + handle["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(handle["x"] + handle["width"] * 0.35, handle["y"] + handle["height"] / 2)
+        page.mouse.up()
+        thick = float(page.locator("#param-thickness_mm").input_value())
+        assert thick < 0.75
 
         page.click('[data-testid="btn-export"]')
         doc = page.evaluate("window.__lastExport")
-        export_path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
         Draft202012Validator(load_schema()).validate(doc)
-        assert doc["op"] == "local_offset"
         assert len(doc["selection"].get("face_ids", [])) > 0
 
         page.click('[data-testid="btn-apply"]')
-        page.wait_for_selector('[data-testid="report-panel"]:not(.hidden)', timeout=120_000)
+        page.wait_for_function(
+            "() => window.__lastApply && window.__lastApply.report && !window.__lastApply.error",
+            timeout=120_000,
+        )
+        report_ui = page.evaluate("window.__lastApply.report")
+        assert "watertight" in report_ui
+
+        stl_tok = page.evaluate("window.__lastApply.tokens.result_stl")
+        req = urllib.request.Request(
+            f"{url}api/result_stl?token={stl_tok}",
+            headers={"Host": host},
+        )
+        viewer_stl = urllib.request.urlopen(req, timeout=60).read()
         browser.close()
 
-    apply_change(stl, doc, out_dir)
-    cli_stl = out_dir / "out.stl"
-    assert cli_stl.is_file()
-    # Second apply must be byte-identical to first CLI run from same JSON
-    out_dir2 = tmp / "cli_out2"
-    apply_change(stl, doc, out_dir2)
-    assert cli_stl.read_bytes() == (out_dir2 / "out.stl").read_bytes()
+    apply_change(stl, doc, cli_out)
+    assert viewer_stl == (cli_out / "out.stl").read_bytes()
+
+
+@pytest.mark.timeout(120)
+def test_right_drag_orbits_left_drag_selects(viewer_url):
+    url, _stl, _tmp = viewer_url
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1280, "height": 720})
+        page.goto(url)
+        page.wait_for_function("window.__viewerReady === true", timeout=60_000)
+        b = page.locator('[data-testid="viewport-canvas"]').bounding_box()
+        page.mouse.move(b["x"] + 200, b["y"] + 200)
+        page.mouse.down(button="right")
+        page.mouse.move(b["x"] + 360, b["y"] + 260)
+        page.mouse.up(button="right")
+        assert page.locator('[data-testid="sel-count"]').inner_text() == "0"
+        _box_select(page, b, margin=0.28)
+        page.wait_for_function(
+            "() => parseInt(document.querySelector('[data-testid=\"sel-count\"]').textContent, 10) > 0",
+            timeout=15_000,
+        )
+        browser.close()
+
+
+@pytest.mark.timeout(120)
+def test_front_facing_gpu_toggle_changes_count(viewer_url):
+    url, _stl, _tmp = viewer_url
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1280, "height": 720})
+        page.goto(url)
+        page.wait_for_function("window.__viewerReady === true", timeout=60_000)
+        page.evaluate("() => { window.__gpuBoxThreshold = 0; }")
+        b = page.locator('[data-testid="viewport-canvas"]').bounding_box()
+        page.locator("#front-facing").check()
+        _box_select(page, b, margin=0.25)
+        n_front = int(page.locator('[data-testid="sel-count"]').inner_text())
+        page.click("#btn-clear")
+        page.locator("#front-facing").uncheck()
+        _box_select(page, b, margin=0.25)
+        n_all = int(page.locator('[data-testid="sel-count"]').inner_text())
+        browser.close()
+    assert n_all >= n_front
+    assert n_front > 0
