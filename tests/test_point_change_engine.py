@@ -303,6 +303,50 @@ def test_restore_rejects_a_second_solid():
         restore_kernel_mesh(both, both, kept, None)
 
 
+def test_cavity_triangulation_keeps_boundary_edges_with_interior_vertices():
+    from agent_cad_library.point_change.seam_restore import _Patch, _triangulate_loop
+
+    # Right-hand cavity from a sphere seam. Unconstrained delaunay drops the
+    # boundary edges between 2065 and 9565 when 9561 and 9562 stay inside.
+    coords = {
+        9324: [-4.001006, -1.051234, 8.938128],
+        9560: [-4.001874, -1.508689, 8.857387],
+        2065: [-4.0, -2.013637, 8.769652],
+        9566: [-4.013935, -1.363837, 8.876903],
+        8902: [-4.006762, -1.917859, 8.783151],
+        9564: [-4.017956, -1.315553, 8.883408],
+        8903: [-4.014803, -1.821292, 8.796162],
+        9563: [-4.021976, -1.267269, 8.889913],
+        8899: [-4.022844, -1.724724, 8.809172],
+        9565: [-4.025997, -1.218985, 8.896419],
+        8900: [-4.030885, -1.628156, 8.822183],
+        9559: [-4.030017, -1.170701, 8.902924],
+        9558: [-4.034038, -1.122417, 8.909429],
+        9325: [-4.038058, -1.074134, 8.915934],
+        9561: [-4.005894, -1.460405, 8.863892],
+        9562: [-4.009915, -1.412121, 8.870397],
+    }
+    ids = sorted(coords)
+    index = {vid: i for i, vid in enumerate(ids)}
+    verts = np.array([coords[vid] for vid in ids], dtype=np.float64)
+    patch = _Patch(verts, np.zeros((0, 3), dtype=np.int64))
+    loop = [index[vid] for vid in (9324, 9560, 2065, 9566, 8902, 9564, 8903, 9563, 8899, 9565, 8900, 9559, 9558, 9325)]
+    interior = [index[9561], index[9562]]
+    tris = _triangulate_loop(patch, loop, interior, [0, 1])
+    assert tris is not None
+    edges = set()
+    used = set()
+    for a, b, c in tris:
+        used.update((a, b, c))
+        for u, v in ((a, b), (b, c), (c, a)):
+            edges.add((u, v) if u < v else (v, u))
+    ring = loop + [loop[0]]
+    for a, b in zip(ring, ring[1:]):
+        assert ((a, b) if a < b else (b, a)) in edges
+    assert index[9561] in used
+    assert index[9562] in used
+
+
 def test_sphere_fillet_restores_a_seam_vertex_inside_the_cavity():
     from fixtures.mesh_generators import subdivided_sphere
 

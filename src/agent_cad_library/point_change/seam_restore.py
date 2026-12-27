@@ -125,6 +125,107 @@ def _direction_in_face(patch, s, t, face) -> bool:
     return side_a <= 1e-9 and side_b <= 1e-9
 
 
+def _point_in_tri_xy(point, tri, tol=1e-9) -> bool:
+    a, b, c = tri
+    v0, v1, v2 = b - a, c - a, point - a
+    d00, d01, d11 = float(v0 @ v0), float(v0 @ v1), float(v1 @ v1)
+    d20, d21 = float(v2 @ v0), float(v2 @ v1)
+    den = d00 * d11 - d01 * d01
+    if abs(den) < 1e-18:
+        return False
+    v = (d11 * d20 - d01 * d21) / den
+    w = (d00 * d21 - d01 * d20) / den
+    u = 1.0 - v - w
+    return u >= -tol and v >= -tol and w >= -tol
+
+
+def _on_segment_xy(point, a, b, tol=1e-8) -> bool:
+    edge = b - a
+    length2 = float(edge @ edge)
+    if length2 < 1e-18:
+        return False
+    t = float((point - a) @ edge) / length2
+    if not (1e-8 < t < 1.0 - 1e-8):
+        return False
+    return float(np.linalg.norm(a + t * edge - point)) <= tol
+
+
+def _insert_xy_point(tris, xy, vid) -> list[tuple[int, int, int]] | None:
+    """Split the triangle or edge that contains vid. Boundary edges stay."""
+    point = xy[vid]
+    for idx, (a, b, c) in enumerate(tris):
+        for u, v, w in ((a, b, c), (b, c, a), (c, a, b)):
+            if _on_segment_xy(point, xy[u], xy[v]):
+                rebuilt = []
+                split = 0
+                for face in tris:
+                    if u in face and v in face:
+                        other = next(item for item in face if item != u and item != v)
+                        rebuilt.append((u, vid, other))
+                        rebuilt.append((vid, v, other))
+                        split += 1
+                    else:
+                        rebuilt.append(face)
+                return rebuilt if split else None
+        if _point_in_tri_xy(point, (xy[a], xy[b], xy[c])):
+            rebuilt = list(tris)
+            rebuilt[idx : idx + 1] = [(a, b, vid), (b, c, vid), (c, a, vid)]
+            return rebuilt
+    return None
+
+
+def _triangulate_loop(patch, loop, interior, dims) -> list[tuple[int, int, int]] | None:
+    """Triangulate one cavity side and keep every boundary edge."""
+    if len(loop) < 3:
+        return []
+    poly = Polygon([(float(_xy(patch, i, dims)[0]), float(_xy(patch, i, dims)[1])) for i in loop])
+    if not poly.is_valid:
+        poly = poly.buffer(0)
+    if poly.is_empty or poly.area < 1e-12:
+        return None
+    coord = {
+        (round(float(_xy(patch, i, dims)[0]), 6), round(float(_xy(patch, i, dims)[1]), 6)): i for i in loop
+    }
+    geom = shapely.constrained_delaunay_triangles(poly)
+    tris = []
+    geoms = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+    for tri in geoms:
+        if tri.is_empty or tri.area < 1e-14:
+            continue
+        if not poly.buffer(1e-6).covers(tri.centroid):
+            continue
+        mapped = []
+        for x, y in list(tri.exterior.coords)[:3]:
+            key = (round(float(x), 6), round(float(y), 6))
+            if key not in coord:
+                return None
+            mapped.append(coord[key])
+        if len(set(mapped)) == 3:
+            tris.append(tuple(mapped))
+    xy = {i: _xy(patch, i, dims) for i in list(loop) + list(interior)}
+    inside = []
+    for vid in interior:
+        point = xy[vid]
+        if poly.buffer(1e-6).covers(Point(float(point[0]), float(point[1]))):
+            inside.append(vid)
+    for vid in inside:
+        split = _insert_xy_point(tris, xy, vid)
+        if split is None:
+            return None
+        tris = split
+    edges = set()
+    for a, b, c in tris:
+        for u, v in ((a, b), (b, c), (c, a)):
+            edges.add((u, v) if u < v else (v, u))
+    ring = list(loop) + [loop[0]]
+    if any(((a, b) if a < b else (b, a)) not in edges for a, b in zip(ring, ring[1:])):
+        return None
+    kept = {vid for tri in tris for vid in tri}
+    if any(vid not in kept for vid in inside):
+        return None
+    return tris
+
+
 def _cavity_insert(patch, s, t) -> bool:
     """Insert edge s-t by retriangulating the faces the segment crosses."""
     if patch.has_edge(s, t):
@@ -233,51 +334,8 @@ def _cavity_insert(patch, s, t) -> bool:
             if vid not in boundary_ids and vid not in interior:
                 interior.append(vid)
 
-    def triangulate(loop):
-        if len(loop) < 3:
-            return []
-        poly = Polygon([(float(_xy(patch, i, dims)[0]), float(_xy(patch, i, dims)[1])) for i in loop])
-        if not poly.is_valid:
-            poly = poly.buffer(0)
-        if poly.is_empty or poly.area < 1e-12:
-            return None
-        inside = []
-        for vid in interior:
-            xy = _xy(patch, vid, dims)
-            if poly.buffer(1e-6).covers(Point(float(xy[0]), float(xy[1]))):
-                inside.append(vid)
-        ids = list(loop) + inside
-        coord = {
-            (round(float(_xy(patch, i, dims)[0]), 6), round(float(_xy(patch, i, dims)[1]), 6)): i for i in ids
-        }
-        if inside:
-            from shapely.geometry import MultiPoint
-
-            geom = shapely.delaunay_triangles(MultiPoint([tuple(_xy(patch, i, dims)) for i in ids]))
-        else:
-            geom = shapely.constrained_delaunay_triangles(poly)
-        out = []
-        geoms = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
-        for tri in geoms:
-            if tri.is_empty or tri.area < 1e-14:
-                continue
-            if not poly.buffer(1e-6).covers(tri.centroid):
-                continue
-            mapped = []
-            for x, y in list(tri.exterior.coords)[:3]:
-                key = (round(float(x), 6), round(float(y), 6))
-                if key not in coord:
-                    return None
-                mapped.append(coord[key])
-            if len(set(mapped)) == 3:
-                out.append(tuple(mapped))
-        kept = {vid for tri in out for vid in tri}
-        if any(vid not in kept for vid in inside):
-            return None
-        return out
-
-    left_tris = triangulate(left)
-    right_tris = triangulate(right)
+    left_tris = _triangulate_loop(patch, left, interior, dims)
+    right_tris = _triangulate_loop(patch, right, interior, dims)
     if left_tris is None or right_tris is None:
         return False
     for item in cavity:
