@@ -262,6 +262,35 @@ def test_registry_covers_generic_ops():
     assert set(OP_CASES) | {"clip"} <= set(OP_REGISTRY)
 
 
+def test_z_range_smooth_does_not_keep_the_closing_cap():
+    mesh = weld_mesh(shoehorn_like())
+    sel = SelectionSpec(z_range=(0.0, 4.0), transition_band_mm=1.0)
+    out, meta = run_op("blend_smooth", mesh, {"refine_mm": 1.0}, sel)
+    out = weld_mesh(out)
+    assert meta["kernel"] == "manifold3d.smooth_by_normals"
+    assert is_watertight_welded(out)
+    assert body_count_welded(out) == 1
+    assert float(out.bounds[1, 2]) <= float(mesh.bounds[1, 2]) + 0.5
+    assert signed_volume_mm3(out) != signed_volume_mm3(mesh)
+    proof = prove_unchanged_region(mesh, out, sel)
+    assert proof["triangles_checked"] > 0
+    assert proof["passed"]
+
+
+def test_thicken_keeps_a_band_face_whose_centroid_misses_the_box():
+    mesh = weld_mesh(ring_opener_like())
+    sel = SelectionSpec(axis_aligned_box=((0, -30, 0), (20, -8, 8)), transition_band_mm=3.0)
+    out, meta = run_op("local_offset", mesh, {"thickness_mm": 0.6}, sel)
+    out = weld_mesh(out)
+    assert meta["kernel"] == "manifold3d.minkowski_sum"
+    assert is_watertight_welded(out)
+    assert body_count_welded(out) == 1
+    assert signed_volume_mm3(out) > signed_volume_mm3(mesh)
+    proof = prove_unchanged_region(mesh, out, sel)
+    assert proof["triangles_checked"] > 0
+    assert proof["passed"]
+
+
 def test_sphere_kernel_smooth_keeps_the_band_seam():
     from fixtures.mesh_generators import subdivided_sphere
 

@@ -26,6 +26,65 @@ from agent_cad_library.point_change.seam_restore import (
 from agent_cad_library.point_change.selection import SelectionSpec, triangle_mask
 
 
+def _seed_isolated_components(
+    mesh: trimesh.Trimesh,
+    kept: np.ndarray,
+    sel: SelectionSpec,
+    patch_centroids: np.ndarray,
+    inside: np.ndarray,
+) -> np.ndarray:
+    """Seed an editable island that the unbanded selection does not touch.
+
+    A coarse face can hit the band while its centroid stays outside the
+    selection. If every neighbor of that face is strict-outside, the seam
+    surrounds the island and the flood never enters it.
+    """
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    editable = np.nonzero(~np.asarray(kept, dtype=bool))[0]
+    if len(editable) == 0 or len(patch_centroids) == 0:
+        return inside
+    parent = {int(i): int(i) for i in editable}
+
+    def find(idx: int) -> int:
+        while parent[idx] != idx:
+            parent[idx] = parent[parent[idx]]
+            idx = parent[idx]
+        return idx
+
+    edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for fi in editable:
+        face = faces[int(fi)]
+        for a, b in ((face[0], face[1]), (face[1], face[2]), (face[2], face[0])):
+            edge_faces[tuple(sorted((int(a), int(b))))].append(int(fi))
+    for members in edge_faces.values():
+        root = find(members[0])
+        for other in members[1:]:
+            other_root = find(other)
+            if root != other_root:
+                parent[other_root] = root
+    groups: dict[int, list[int]] = defaultdict(list)
+    for fi in editable:
+        groups[find(int(fi))].append(int(fi))
+    if len(groups) <= 1:
+        return inside
+    original = np.asarray(mesh.vertices, dtype=np.float64)[faces].mean(axis=1)
+    covered = _seed_centroids(original, sel)
+    seeded = inside.copy()
+    for members in groups.values():
+        if covered[members].any():
+            continue
+        # The kernel can flip the diagonal of a coarse island, so the
+        # replacement centroid is not the nearest centroid to the original one.
+        island = trimesh.Trimesh(
+            vertices=np.asarray(mesh.vertices, dtype=np.float64),
+            faces=faces[members],
+            process=False,
+        )
+        _closest, dist, _tid = island.nearest.on_surface(patch_centroids)
+        seeded |= np.asarray(dist, dtype=np.float64) <= 1e-3
+    return seeded
+
+
 def _seed_centroids(centroids: np.ndarray, sel: SelectionSpec) -> np.ndarray:
     """Faces whose centroid lies in the unbanded selection seed the edited patch."""
     hit = np.zeros(len(centroids), dtype=bool)
@@ -222,6 +281,7 @@ def stitch_local_result(
         mapped.extend(zip(chain, chain[1:]))
     centroids = np.array([patch.v[list(face)].mean(axis=0) for face in patch.f], dtype=np.float64)
     inside = _seed_centroids(centroids, sel)
+    inside = _seed_isolated_components(mesh, kept, sel, centroids, inside)
     if not inside.any():
         inside = _seed_face_ids(centroids, mesh, sel)
     if not inside.any() and sel.axis_aligned_box is not None:
@@ -235,6 +295,26 @@ def stitch_local_result(
         if z0 > z1:
             z0, z1 = z1, z0
         inside = (centroids[:, 2] >= z0 - band) & (centroids[:, 2] <= z1 + band)
+    if inside.any() and sel.z_range is not None and sel.axis_aligned_box is None:
+        # A z-range seed is only a height test. The closing cap can sit inside
+        # that height and still be off the part, so a seed must also lie near
+        # the editable patch. A box seed already rejects the cap.
+        patch_mesh = trimesh.Trimesh(
+            vertices=base_v,
+            faces=np.asarray(mesh.faces, dtype=np.int64)[~kept],
+            process=False,
+        )
+        seed_points = centroids[inside]
+        seed_dist = np.empty(len(seed_points), dtype=np.float64)
+        # trimesh caps the candidate list, so query the seeds in batches.
+        for start in range(0, len(seed_points), 512):
+            stop = min(start + 512, len(seed_points))
+            _closest, dist, _tid = patch_mesh.nearest.on_surface(seed_points[start:stop])
+            seed_dist[start:stop] = dist
+        near = np.zeros(len(centroids), dtype=bool)
+        near[np.nonzero(inside)[0][seed_dist <= max(1.0, float(sel.transition_band_mm))]] = True
+        if near.any():
+            inside = near
     if not inside.any():
         raise RuntimeError("edited patch has no face inside the selection")
     edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)

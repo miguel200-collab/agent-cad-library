@@ -66,7 +66,16 @@ def hybrid_boolean(
                 edited = edited ^ box
             return edited
 
-        return run_local_kernel(base, selection, edit_piece)
+        try:
+            return run_local_kernel(base, selection, edit_piece)
+        except RuntimeError as exc:
+            message = str(exc)
+            if "seam" not in message and "imprint" not in message:
+                raise
+            # The local stitch needs the original seam on the kernel surface.
+            # When the boolean moves that seam, restore the whole-mesh result.
+            edited = _manifold_boolean(weld_mesh(base), weld_mesh(tool), mode)
+            return restore_outside(base, edited, selection, pad_mm=pad_mm, tool=tool)
     result = _manifold_boolean(weld_mesh(base), weld_mesh(tool), mode)
     return restore_outside(base, result, selection, pad_mm=pad_mm, tool=tool)
 

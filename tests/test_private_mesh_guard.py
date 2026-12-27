@@ -59,8 +59,6 @@ def _iter_scanned() -> list[Path]:
         for path in REPO.glob(pattern):
             if any(part in SKIP_DIRS for part in path.parts):
                 continue
-            if "private-fixtures" in path.parts:
-                continue
             found.append(path)
     return found
 
@@ -70,8 +68,6 @@ def test_no_forbidden_or_oversized_private_artifacts(glob_pattern: str):
     offenders: list[str] = []
     for path in REPO.glob(glob_pattern):
         if any(part in SKIP_DIRS for part in path.parts):
-            continue
-        if "private-fixtures" in path.parts:
             continue
         try:
             size = path.stat().st_size
@@ -92,6 +88,18 @@ def test_generated_fixture_meshes_stay_under_size_cap():
         if path.is_file() and path.stat().st_size > MAX_FIXTURE_BYTES:
             offenders.append(str(path.relative_to(REPO)))
     assert not offenders
+
+
+def test_no_committed_private_fixtures_path():
+    import subprocess
+
+    listed = subprocess.check_output(["git", "ls-files"], cwd=REPO, text=True)
+    offenders = [
+        line
+        for line in listed.splitlines()
+        if "private-fixtures" in Path(line).parts or "private_fixtures" in Path(line).parts
+    ]
+    assert not offenders, "Committed files under a private fixtures path:\n" + "\n".join(offenders)
 
 
 def test_guard_lists_inputs_references_and_images():
