@@ -39,3 +39,7 @@ acceptance_cli	run_all.py --fixtures DIR prints IoU, Hausdorff, and volume	a thi
 acceptance_zip	write private requests to the cloud artifact and do not commit them	the coordinates and tool paths come from the CC BY-NC opener meshes
 example_refs	commit generated references and check them in CI	the public examples have to run on the committed generated meshes
 private_guard	fail when git tracks a private-fixtures path	the old scan skipped that directory
+cap_winding	reverse the local-solid cap triangles	the old cap winding forced a 1.1 s orient walk on the 1.31M sphere
+patch_close	accept a stitch when the patch and seam are closed	a full edge sort of the untouched faces was about 0.9 s at 1.31M
+skip_repair	send an already closed local solid to manifold without repair	repair of that solid took about 0.3 s at 1.31M
+compact_solid	build the local solid from patch vertices only	the solid had been carrying every untouched vertex

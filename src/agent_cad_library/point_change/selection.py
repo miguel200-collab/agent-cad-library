@@ -197,7 +197,17 @@ def _triangles_hit_selection(
     if sel.axis_aligned_box is not None:
         mn = np.asarray(sel.axis_aligned_box[0], dtype=np.float64) - band
         mx = np.asarray(sel.axis_aligned_box[1], dtype=np.float64) + band
-        hit |= np.all(tri.max(axis=1) >= mn, axis=1) & np.all(tri.min(axis=1) <= mx, axis=1)
+        # A triangle misses the box when all three vertices sit outside one side.
+        # That test matches the triangle AABB overlap and avoids a min/max pass.
+        outside = (
+            (tri[:, :, 0] < mn[0]).all(axis=1)
+            | (tri[:, :, 0] > mx[0]).all(axis=1)
+            | (tri[:, :, 1] < mn[1]).all(axis=1)
+            | (tri[:, :, 1] > mx[1]).all(axis=1)
+            | (tri[:, :, 2] < mn[2]).all(axis=1)
+            | (tri[:, :, 2] > mx[2]).all(axis=1)
+        )
+        hit |= ~outside
     if sel.oriented_box is not None:
         center, axes, half = _oriented_axes(sel.oriented_box)
         local = (tri - center) @ axes.T

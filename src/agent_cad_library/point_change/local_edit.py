@@ -22,6 +22,81 @@ from agent_cad_library.point_change.seam_restore import (
 from agent_cad_library.point_change.selection import SelectionSpec, triangle_mask
 
 
+def _editable_groups(faces: np.ndarray, editable: np.ndarray) -> list[np.ndarray]:
+    """Connected components of editable faces that share an edge."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    local = np.asarray(faces, dtype=np.int64)[editable]
+    if len(local) == 0:
+        return []
+    directed = np.concatenate([local[:, [0, 1]], local[:, [1, 2]], local[:, [2, 0]]], axis=0)
+    owners = np.tile(np.arange(len(local), dtype=np.int64), 3)
+    lo = np.minimum(directed[:, 0], directed[:, 1])
+    hi = np.maximum(directed[:, 0], directed[:, 1])
+    span = int(hi.max()) + 1 if len(hi) else 1
+    packed = lo * span + hi
+    order = np.argsort(packed, kind="mergesort")
+    packed = packed[order]
+    owners = owners[order]
+    same = packed[1:] == packed[:-1]
+    left = owners[:-1][same]
+    right = owners[1:][same]
+    if len(left) == 0:
+        labels = np.arange(len(local), dtype=np.int64)
+        count = len(local)
+    else:
+        graph = coo_matrix(
+            (np.ones(len(left), dtype=np.int8), (left, right)),
+            shape=(len(local), len(local)),
+        )
+        count, labels = connected_components(graph, directed=False)
+    groups = []
+    for label in range(int(count)):
+        members = editable[labels == label]
+        if len(members):
+            groups.append(members)
+    return groups
+
+
+def _compact_unreferenced(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    """Drop unused vertices and keep every referenced coordinate."""
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    if len(faces) == 0:
+        return mesh
+    marked = np.zeros(len(verts), dtype=bool)
+    marked[faces.ravel()] = True
+    if bool(marked.all()):
+        return mesh
+    remap = np.full(len(verts), -1, dtype=np.int64)
+    remap[marked] = np.arange(int(marked.sum()), dtype=np.int64)
+    return trimesh.Trimesh(vertices=verts[marked], faces=remap[faces], process=False)
+
+
+def _already_welded(mesh: trimesh.Trimesh) -> bool:
+    verts = np.round(np.asarray(mesh.vertices, dtype=np.float64), 6)
+    if len(verts) == 0:
+        return False
+    packed = np.ascontiguousarray(verts).view(np.dtype((np.void, verts.dtype.itemsize * 3))).ravel()
+    if len(np.unique(packed)) != len(verts):
+        return False
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    if len(faces) == 0:
+        return False
+    return not (
+        np.any(faces[:, 0] == faces[:, 1])
+        or np.any(faces[:, 1] == faces[:, 2])
+        or np.any(faces[:, 2] == faces[:, 0])
+    )
+
+
+def _weld_if_needed(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    if _already_welded(mesh):
+        return mesh
+    return weld_mesh(mesh)
+
+
 def _seed_isolated_components(
     mesh: trimesh.Trimesh,
     kept: np.ndarray,
@@ -39,34 +114,13 @@ def _seed_isolated_components(
     editable = np.nonzero(~np.asarray(kept, dtype=bool))[0]
     if len(editable) == 0 or len(patch_centroids) == 0:
         return inside
-    parent = {int(i): int(i) for i in editable}
-
-    def find(idx: int) -> int:
-        while parent[idx] != idx:
-            parent[idx] = parent[parent[idx]]
-            idx = parent[idx]
-        return idx
-
-    edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
-    for fi in editable:
-        face = faces[int(fi)]
-        for a, b in ((face[0], face[1]), (face[1], face[2]), (face[2], face[0])):
-            edge_faces[tuple(sorted((int(a), int(b))))].append(int(fi))
-    for members in edge_faces.values():
-        root = find(members[0])
-        for other in members[1:]:
-            other_root = find(other)
-            if root != other_root:
-                parent[other_root] = root
-    groups: dict[int, list[int]] = defaultdict(list)
-    for fi in editable:
-        groups[find(int(fi))].append(int(fi))
+    groups = _editable_groups(faces, editable)
     if len(groups) <= 1:
         return inside
     original = np.asarray(mesh.vertices, dtype=np.float64)[faces].mean(axis=1)
     covered = _seed_centroids(original, sel)
     seeded = inside.copy()
-    for members in groups.values():
+    for members in groups:
         if covered[members].any():
             continue
         # The kernel can flip the diagonal of a coarse island, so the
@@ -145,9 +199,15 @@ def build_local_solid(mesh: trimesh.Trimesh, sel: SelectionSpec) -> tuple[trimes
     kept = triangle_mask(mesh.vertices, mesh.faces, sel, mode="outside_strict")
     if not kept.any():
         return weld_mesh(mesh), kept
+    patch_faces = np.asarray(mesh.faces, dtype=np.int64)[~kept]
+    used = np.unique(patch_faces)
+    remap = np.full(len(mesh.vertices), -1, dtype=np.int64)
+    remap[used] = np.arange(len(used), dtype=np.int64)
+    # The solid only needs the patch vertices. Carrying the untouched vertices
+    # made the 1.31M-face build spend its time on a mostly unused vertex array.
     local = trimesh.Trimesh(
-        vertices=np.asarray(mesh.vertices, dtype=np.float64).copy(),
-        faces=np.asarray(mesh.faces, dtype=np.int64)[~kept],
+        vertices=np.asarray(mesh.vertices, dtype=np.float64)[used],
+        faces=remap[patch_faces],
         process=False,
     )
     loops = boundary_loops(local)
@@ -183,7 +243,10 @@ def build_local_solid(mesh: trimesh.Trimesh, sel: SelectionSpec) -> tuple[trimes
         loopset = set(loop)
         for i, j in bound:
             if int(i) in loopset and int(j) in loopset:
-                caps.append((far[int(i)], far[int(j)], cid))
+                # The wall uses the reverse of the patch edge. The cap has to
+                # reverse the extruded edge, or the solid winding is inconsistent
+                # and the full orient walk runs.
+                caps.append((far[int(j)], far[int(i)], cid))
     walls = []
     for i, j in bound:
         walls.append((int(j), int(i), far[int(i)]))
@@ -205,11 +268,6 @@ def stitch_local_result(
     sel: SelectionSpec,
 ) -> trimesh.Trimesh:
     """Copy strict-outside faces by index and attach the edited patch at the original seam."""
-    kept_mesh = trimesh.Trimesh(
-        vertices=np.asarray(mesh.vertices, dtype=np.float64),
-        faces=np.asarray(mesh.faces, dtype=np.int64)[kept],
-        process=False,
-    )
     patch = _Patch(kernel.vertices, kernel.faces)
     # The kept boundary is the editable patch boundary. Scanning the smaller
     # patch avoids an open-edge pass over every untouched face.
@@ -305,7 +363,7 @@ def stitch_local_result(
                     keep[other] = True
                     stack.append(other)
     remain = [face for face, flag in zip(patch.f, keep) if flag]
-    remain = _orient_patch(remain, mapped, kept_mesh.faces, seam, kept_to_patch)
+    remain = _orient_patch(remain, mapped, np.asarray(mesh.faces, dtype=np.int64)[~kept], seam, kept_to_patch)
     kept_faces = np.asarray(mesh.faces, dtype=np.int64)[kept]
     patch_faces = np.asarray(remain, dtype=np.int64)
     if len(patch_faces):
@@ -318,21 +376,34 @@ def stitch_local_result(
         faces=faces_out,
         process=False,
     )
-    combined = _snap_patch_to_base(combined, len(base_v))
+    patch_mask = np.zeros(len(combined.faces), dtype=bool)
+    patch_mask[len(kept_faces) :] = True
+    combined = _snap_mapped_seam(combined, len(base_v), kept_to_patch)
+    patch_mask = patch_mask[np.asarray(combined.metadata.pop("face_keep"), dtype=bool)]
+    combined = _snap_patch_to_base(combined, len(base_v), seam_ids)
+    patch_mask = patch_mask[np.asarray(combined.metadata.pop("face_keep"), dtype=bool)]
     # Kept faces were copied by index. Only the appended patch can hold a remesh
     # child that landed outside the band, so the sliver scan stays on that patch.
-    patch_faces = np.zeros(len(combined.faces), dtype=bool)
-    patch_faces[int(kept.sum()) :] = True
-    combined = _pull_slivers_into_band(mesh, combined, kept, sel, candidates=patch_faces)
-    combined = weld_mesh(combined)
-    if _signed_volume(combined.vertices, combined.faces) < 0.0:
-        combined.faces = np.asarray(combined.faces)[:, ::-1]
+    combined = _pull_slivers_into_band(mesh, combined, kept, sel, candidates=patch_mask)
+    # The kept faces are the input faces. If the patch and the seam are closed,
+    # the stitched mesh is closed whenever the input was closed. A full edge
+    # sort of the untouched faces is the fallback when that local check fails.
+    if _patch_closed(combined.faces, patch_mask, seam):
+        combined = _compact_unreferenced(combined)
+        return combined
+    combined = _compact_unreferenced(combined)
     if not _winding_ok(combined.faces):
-        combined = _orient_faces(combined)
+        combined = weld_mesh(combined)
         if _signed_volume(combined.vertices, combined.faces) < 0.0:
             combined.faces = np.asarray(combined.faces)[:, ::-1]
         if not _winding_ok(combined.faces):
-            raise RuntimeError("local kernel stitch left an open seam")
+            combined = _orient_faces(combined)
+            if _signed_volume(combined.vertices, combined.faces) < 0.0:
+                combined.faces = np.asarray(combined.faces)[:, ::-1]
+            if not _winding_ok(combined.faces):
+                raise RuntimeError("local kernel stitch left an open seam")
+    elif _signed_volume(combined.vertices, combined.faces) < 0.0:
+        combined.faces = np.asarray(combined.faces)[:, ::-1]
     return combined
 
 
@@ -345,6 +416,69 @@ def _signed_volume(vertices: np.ndarray, faces: np.ndarray) -> float:
     b = verts[faces[:, 1]]
     c = verts[faces[:, 2]]
     return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
+
+
+def _edge_groups(faces: np.ndarray, span: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    directed = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
+    lo = np.minimum(directed[:, 0], directed[:, 1])
+    hi = np.maximum(directed[:, 0], directed[:, 1])
+    packed = lo * span + hi
+    order = np.argsort(packed, kind="mergesort")
+    packed = packed[order]
+    directed = directed[order]
+    start = np.ones(len(packed), dtype=bool)
+    if len(packed):
+        start[1:] = packed[1:] != packed[:-1]
+    first = np.nonzero(start)[0]
+    counts = np.diff(np.append(first, len(packed)))
+    return packed, directed, first, counts
+
+
+def _patch_closed(faces: np.ndarray, patch_mask: np.ndarray, seam: np.ndarray) -> bool:
+    """True when patch edges and seam edges are each shared by two opposite faces."""
+    faces = np.asarray(faces, dtype=np.int64)
+    patch_mask = np.asarray(patch_mask, dtype=bool)
+    seam = np.asarray(seam, dtype=np.int64)
+    if len(faces) == 0 or len(patch_mask) != len(faces) or not patch_mask.any():
+        return False
+    patch = faces[patch_mask]
+    span = int(faces.max()) + 1
+    packed, directed, first, counts = _edge_groups(patch, span)
+    seam_keys = np.zeros(0, dtype=np.int64)
+    if len(seam):
+        seam_keys = np.minimum(seam[:, 0], seam[:, 1]) * span + np.maximum(seam[:, 0], seam[:, 1])
+    keys = packed[first]
+    seam_hit = np.isin(keys, seam_keys) if len(seam_keys) else np.zeros(len(keys), dtype=bool)
+    if bool(np.any(counts[seam_hit] != 1)):
+        return False
+    interior = ~seam_hit
+    if bool(np.any(counts[interior] != 2)):
+        return False
+    pair = first[interior]
+    if len(pair) and bool(
+        np.any((directed[pair, 0] == directed[pair + 1, 0]) & (directed[pair, 1] == directed[pair + 1, 1]))
+    ):
+        return False
+    if len(seam_keys) == 0:
+        return True
+    seam_verts = np.unique(seam)
+    touch = np.isin(faces, seam_verts).any(axis=1)
+    kept_touch = faces[touch & ~patch_mask]
+    if len(kept_touch) == 0:
+        return False
+    kept_packed, kept_directed, kept_first, kept_counts = _edge_groups(kept_touch, span)
+    kept_keys = kept_packed[kept_first]
+    for key, patch_row in zip(keys[seam_hit], first[seam_hit]):
+        loc = np.searchsorted(kept_keys, key)
+        if loc >= len(kept_keys) or int(kept_keys[loc]) != int(key) or int(kept_counts[loc]) != 1:
+            return False
+        kept_row = int(kept_first[loc])
+        if not (
+            directed[patch_row, 0] == kept_directed[kept_row, 1]
+            and directed[patch_row, 1] == kept_directed[kept_row, 0]
+        ):
+            return False
+    return True
 
 
 def _winding_ok(faces: np.ndarray) -> bool:
@@ -387,24 +521,62 @@ def _hash_rows(rows: np.ndarray) -> np.ndarray:
     return hashed
 
 
-def _snap_patch_to_base(mesh: trimesh.Trimesh, base_count: int, tol: float = 1e-6) -> trimesh.Trimesh:
+def _snap_mapped_seam(
+    mesh: trimesh.Trimesh,
+    base_count: int,
+    kept_to_patch: dict[int, int],
+) -> trimesh.Trimesh:
+    """Point mapped seam vertices at the original vertex index."""
+    if not kept_to_patch or base_count <= 0:
+        mesh.metadata["face_keep"] = np.ones(len(mesh.faces), dtype=bool)
+        return mesh
+    remap = np.arange(len(mesh.vertices), dtype=np.int64)
+    kept_ids = np.fromiter(kept_to_patch.keys(), dtype=np.int64, count=len(kept_to_patch))
+    patch_ids = np.fromiter(kept_to_patch.values(), dtype=np.int64, count=len(kept_to_patch))
+    src = base_count + patch_ids
+    valid = (src >= 0) & (src < len(remap)) & (kept_ids >= 0) & (kept_ids < base_count)
+    remap[src[valid]] = kept_ids[valid]
+    faces = remap[np.asarray(mesh.faces, dtype=np.int64)]
+    keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
+    out = trimesh.Trimesh(vertices=np.asarray(mesh.vertices, dtype=np.float64), faces=faces[keep], process=False)
+    out.metadata["face_keep"] = keep
+    return out
+
+
+def _snap_patch_to_base(
+    mesh: trimesh.Trimesh,
+    base_count: int,
+    seam_ids: np.ndarray,
+    tol: float = 1e-6,
+) -> trimesh.Trimesh:
     """Snap kernel vertices onto original vertices. Original coordinates stay put."""
     from scipy.spatial import cKDTree
 
     verts = np.asarray(mesh.vertices, dtype=np.float64).copy()
     if base_count <= 0 or base_count >= len(verts):
+        mesh.metadata["face_keep"] = np.ones(len(mesh.faces), dtype=bool)
         return mesh
-    tree = cKDTree(verts[:base_count])
-    dist, idx = tree.query(verts[base_count:], k=1)
+    faces_now = np.asarray(mesh.faces, dtype=np.int64)
+    live = np.unique(faces_now[faces_now >= base_count]) if len(faces_now) else np.zeros(0, dtype=np.int64)
+    seam_ids = np.asarray(seam_ids, dtype=np.int64)
+    if len(live) == 0 or len(seam_ids) == 0:
+        mesh.metadata["face_keep"] = np.ones(len(mesh.faces), dtype=bool)
+        return mesh
+    # Only a seam vertex can coincide with an original vertex. A tree of the
+    # whole mesh made this snap cost grow with the untouched face count.
+    tree = cKDTree(verts[seam_ids])
+    dist, idx = tree.query(verts[live], k=1)
     hit = np.asarray(dist) <= tol
     if not np.any(hit):
+        mesh.metadata["face_keep"] = np.ones(len(mesh.faces), dtype=bool)
         return mesh
     remap = np.arange(len(verts), dtype=np.int64)
-    patch_ids = np.nonzero(hit)[0] + base_count
-    remap[patch_ids] = np.asarray(idx)[hit]
-    faces = remap[np.asarray(mesh.faces, dtype=np.int64)]
+    remap[live[hit]] = seam_ids[np.asarray(idx)[hit]]
+    faces = remap[faces_now]
     keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
-    return trimesh.Trimesh(vertices=verts, faces=faces[keep], process=False)
+    out = trimesh.Trimesh(vertices=verts, faces=faces[keep], process=False)
+    out.metadata["face_keep"] = keep
+    return out
 
 
 def _hashed_missing(rows: np.ndarray, base_hash: np.ndarray, base_ordered: np.ndarray) -> np.ndarray:
@@ -458,7 +630,7 @@ def _directed_boundary(faces: np.ndarray) -> dict[tuple[int, int], tuple[int, in
     return {key: directed[key] for key, count in counts.items() if count == 1}
 
 
-def _orient_patch(faces, seam_edges, kept_faces, kept_seam, kept_to_patch) -> list[tuple[int, int, int]]:
+def _orient_patch(faces, seam_edges, editable_faces, kept_seam, kept_to_patch) -> list[tuple[int, int, int]]:
     """Wind the edited patch so each seam edge runs opposite the kept boundary."""
     oriented = [tuple(map(int, face)) for face in faces]
     if not oriented:
@@ -490,9 +662,12 @@ def _orient_patch(faces, seam_edges, kept_faces, kept_seam, kept_to_patch) -> li
                 stack.append(other)
     seam_keys = {tuple(sorted((int(a), int(b)))) for a, b in kept_seam}
     kept_dir: dict[tuple[int, int], tuple[int, int]] = {}
-    kept_arr = np.asarray(kept_faces, dtype=np.int64)
-    if len(kept_arr) and seam_keys:
-        directed = np.concatenate([kept_arr[:, [0, 1]], kept_arr[:, [1, 2]], kept_arr[:, [2, 0]]], axis=0)
+    # On a consistently wound mesh the kept face runs opposite the editable face
+    # across the seam. Reading that direction from the editable patch avoids a
+    # scan of every untouched face.
+    editable = np.asarray(editable_faces, dtype=np.int64)
+    if len(editable) and seam_keys:
+        directed = np.concatenate([editable[:, [0, 1]], editable[:, [1, 2]], editable[:, [2, 0]]], axis=0)
         seam_lo = np.fromiter((min(a, b) for a, b in seam_keys), dtype=np.int64, count=len(seam_keys))
         seam_hi = np.fromiter((max(a, b) for a, b in seam_keys), dtype=np.int64, count=len(seam_keys))
         span = int(max(int(directed.max()), int(seam_hi.max()) if len(seam_hi) else 0)) + 1
@@ -502,7 +677,7 @@ def _orient_patch(faces, seam_edges, kept_faces, kept_seam, kept_to_patch) -> li
         packed = edge_lo * span + edge_hi
         hit = np.isin(packed, seam_packed)
         for u, v in directed[hit]:
-            kept_dir[tuple(sorted((int(u), int(v))))] = (int(u), int(v))
+            kept_dir[tuple(sorted((int(u), int(v))))] = (int(v), int(u))
     patch_dir: dict[tuple[int, int], tuple[int, int]] = {}
     for a, b, c in oriented:
         for u, v in ((a, b), (b, c), (c, a)):
@@ -774,15 +949,23 @@ def _pull_slivers_into_band(
     # No patch face landed outside the band, so the kept-face hash is unused.
     if len(strict_idx) == 0:
         return out
-    base_soup = np.asarray(base.vertices)[np.asarray(base.faces)[kept]]
     query_rows = _ordered_rows(verts[faces[strict_idx]])
     if len(strict_idx) <= 32:
-        base_ordered = _ordered_rows(base_soup)
+        # A few leaked faces only need the kept triangles that share a vertex.
+        # Ordering every kept triangle made one leaked face cost most of a second.
+        kept_faces = np.asarray(base.faces, dtype=np.int64)[kept]
         missing = np.ones(len(query_rows), dtype=bool)
-        for i, row in enumerate(query_rows):
-            missing[i] = not bool(np.any(np.all(base_ordered == row, axis=1)))
+        for i, face_i in enumerate(strict_idx):
+            seed = faces[int(face_i)]
+            touch = np.nonzero(np.isin(kept_faces, seed).any(axis=1))[0]
+            if len(touch) == 0:
+                continue
+            local_rows = _ordered_rows(np.asarray(base.vertices)[kept_faces[touch]])
+            missing[i] = not bool(np.any(np.all(local_rows == query_rows[i], axis=1)))
+        base_ordered = np.zeros((0, 9), dtype=np.float32)
         base_hash = None
     else:
+        base_soup = np.asarray(base.vertices)[np.asarray(base.faces)[kept]]
         base_ordered = _ordered_rows(base_soup)
         base_hash = _hash_rows(base_ordered)
         hash_order = np.argsort(base_hash, kind="mergesort")
@@ -894,20 +1077,23 @@ def run_local_kernel(
     edit_piece: Callable,
 ) -> trimesh.Trimesh:
     """Edit the clipped local solid, then put the original outside faces back."""
-    base = weld_mesh(mesh)
+    base = _weld_if_needed(mesh)
     if sel is None or sel.is_empty():
         raise ValueError("local kernel edit needs a selection")
     solid, kept = build_local_solid(base, sel)
+    # The local solid is already welded and oriented. Repair merges it again
+    # and was about 0.3 s of a 1.31M-face fillet.
+    repair = not (bool(solid.is_watertight) and _winding_ok(solid.faces) and float(solid.volume) > 0.0)
     if not kept.any():
-        solid_m = to_manifold(solid, repair=True)
+        solid_m = to_manifold(solid, repair=repair)
         edited = edit_piece(solid_m, None)
         return weld_mesh(from_manifold(edited))
     mn, mx = selection_clip_box(base, sel)
     box = _box_solid(mn, mx)
-    solid_m = to_manifold(solid, repair=True)
+    solid_m = to_manifold(solid, repair=repair)
     piece = solid_m ^ box
     if piece.is_empty():
         raise RuntimeError("selection clip produced an empty solid")
     edited = edit_piece(piece, box)
-    kernel = weld_mesh(from_manifold((solid_m - box) + edited))
+    kernel = _weld_if_needed(from_manifold((solid_m - box) + edited))
     return stitch_local_result(base, kernel, kept, sel)

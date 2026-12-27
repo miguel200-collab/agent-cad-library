@@ -90,12 +90,27 @@ def _chain_on_segment(patch, i, j, tol=1e-4):
     length2 = float(direction @ direction)
     if length2 < 1e-16:
         return [i, j]
-    delta = patch.v - pi
+    # A seam chain only needs vertices near the segment. Scanning every kernel
+    # vertex made this about 0.26 s of a 1.31M-face fillet.
+    if hasattr(patch, "find_vert"):
+        if patch._tree is None or patch._tree_n != len(patch.v):
+            patch._tree = None if len(patch.v) == 0 else cKDTree(patch.v)
+            patch._tree_n = len(patch.v)
+        mid = (pi + pj) * 0.5
+        radius = 0.5 * float(np.sqrt(length2)) + tol
+        cand = np.asarray(patch._tree.query_ball_point(mid, radius), dtype=np.int64)
+    else:
+        cand = np.arange(len(patch.v), dtype=np.int64)
+    if len(cand) == 0:
+        cand = np.array([i, j], dtype=np.int64)
+    pts = patch.v[cand]
+    delta = pts - pi
     t = (delta @ direction) / length2
     proj = pi + np.clip(t, 0.0, 1.0)[:, None] * direction
-    dist = np.linalg.norm(proj - patch.v, axis=1)
-    hit = np.nonzero((t >= -1e-8) & (t <= 1.0 + 1e-8) & (dist <= tol))[0]
-    order = hit[np.argsort(t[hit], kind="mergesort")]
+    dist = np.linalg.norm(proj - pts, axis=1)
+    keep = (t >= -1e-8) & (t <= 1.0 + 1e-8) & (dist <= tol)
+    hit = cand[keep]
+    order = hit[np.argsort(t[keep], kind="mergesort")] if len(hit) else hit
     ids = [int(idx) for idx in order]
     if not ids or ids[0] != i:
         ids = [i] + [idx for idx in ids if idx != i]

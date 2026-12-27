@@ -14,7 +14,8 @@ from agent_cad_library.point_change.selection import SelectionSpec, triangle_mas
 def selection_clip_box(mesh: trimesh.Trimesh, sel: SelectionSpec) -> tuple[np.ndarray, np.ndarray]:
     """Axis-aligned box covering the selection plus its transition band."""
     band = float(sel.transition_band_mm)
-    bounds = np.asarray(mesh.bounds, dtype=np.float64)
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    bounds = np.vstack([verts.min(axis=0), verts.max(axis=0)])
     mn = bounds[0] - band
     mx = bounds[1] + band
     if sel.axis_aligned_box is not None:
