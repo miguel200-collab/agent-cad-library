@@ -31,3 +31,4 @@ cavity_boundary	constrained delaunay, then split in the interior vertices	uncons
 ceiling_restore	leave the restore loops and keep the manifold fillet	a cold 81920-face fillet spent 12.059s of 13.207s in restore_outside; the fillet already calls manifold3d.minkowski_sum
 acceptance_rerun	rerun the five private cases after the cavity fix	all five passed; IoU stayed at or above 0.974
 before_timing	time bdc1578 vertex ops on the current spheres	one run each; the old path moves vertices and does not rebuild a solidlocal_kernel	run manifold on the clipped patch and copy strict-outside faces by index	whole-mesh restore spent 12.059s of a 13.207s fillet; the local path keeps the 81920-face engine tests passing
+seam_imprint	split kernel edges for seam vertices that manifold dropped	357 seam misses at 1.31M still lie on kernel edges, and insert_point took about 4s

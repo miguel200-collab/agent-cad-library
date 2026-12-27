@@ -149,14 +149,17 @@ def triangle_mask(
     f = np.asarray(faces, dtype=np.int64)
     n = len(f)
     inside = np.zeros(n, dtype=bool)
+    # Strict-outside with no face ids only needs the banded overlap. The
+    # unbanded hit test is unused on that path.
+    need_inside = mode != "outside_strict" or bool(sel.face_ids)
 
-    if sel.face_ids:
+    if need_inside and sel.face_ids:
         fid_set = {int(i) for i in sel.face_ids}
         inside |= np.array([i in fid_set for i in range(n)], dtype=bool)
 
-    if sel.is_empty() and not sel.face_ids:
+    if need_inside and sel.is_empty() and not sel.face_ids:
         inside[:] = True
-    elif not sel.is_empty():
+    elif need_inside and not sel.is_empty():
         inside |= _triangles_hit_selection(v, f, sel, band=0.0)
 
     if mode == "inside":
@@ -167,7 +170,12 @@ def triangle_mask(
     if sel.is_empty() and not sel.face_ids:
         return np.zeros(n, dtype=bool)
     band = float(sel.transition_band_mm)
-    strict = ~(inside | _triangles_hit_selection(v, f, sel, band=band))
+    # A triangle that hits the unbanded selection also hits the band, so the
+    # strict-outside test is one banded overlap check when no face ids are set.
+    if sel.face_ids:
+        strict = ~(inside | _triangles_hit_selection(v, f, sel, band=band))
+    else:
+        strict = ~_triangles_hit_selection(v, f, sel, band=band)
     if sel.face_ids:
         selected_verts = np.zeros(len(v), dtype=bool)
         if inside.any():

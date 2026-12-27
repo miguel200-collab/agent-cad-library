@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-
-from agent_cad_library.point_change.unchanged import soup_keys
+from collections import defaultdict
 from collections.abc import Callable
 
 import numpy as np
@@ -13,17 +11,15 @@ import trimesh
 from agent_cad_library.point_change.manifold_util import from_manifold, to_manifold
 from agent_cad_library.point_change.mesh_geom import (
     boundary_loops,
-    is_watertight_welded,
     weld_mesh,
 )
 from agent_cad_library.point_change.ops.kernel_region import _box_solid, selection_clip_box
-from agent_cad_library.point_change.selection import SelectionSpec, triangle_mask
 from agent_cad_library.point_change.seam_restore import (
-    _Patch,
     _chain_on_segment,
     _open_edges,
-    _snap_close_vertices,
+    _Patch,
 )
+from agent_cad_library.point_change.selection import SelectionSpec, triangle_mask
 
 
 def _seed_centroids(centroids: np.ndarray, sel: SelectionSpec) -> np.ndarray:
@@ -102,35 +98,43 @@ def build_local_solid(mesh: trimesh.Trimesh, sel: SelectionSpec) -> tuple[trimes
     mn, mx = selection_clip_box(mesh, sel)
     margin = float(np.linalg.norm(mx - mn) + 2.0)
     verts = np.asarray(local.vertices, dtype=np.float64)
-    faces = [tuple(map(int, face)) for face in np.asarray(local.faces, dtype=np.int64)]
-    undirected: Counter[tuple[int, int]] = Counter()
-    directed: list[tuple[int, int]] = []
-    for a, b, c in faces:
-        for i, j in ((a, b), (b, c), (c, a)):
-            undirected[tuple(sorted((i, j)))] += 1
-            directed.append((i, j))
-    bound = [(i, j) for i, j in directed if undirected[tuple(sorted((i, j)))] == 1]
-    far: dict[int, int] = {}
+    faces = np.asarray(local.faces, dtype=np.int64)
+    directed = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
+    lo = np.minimum(directed[:, 0], directed[:, 1])
+    hi = np.maximum(directed[:, 0], directed[:, 1])
+    span = int(directed.max()) + 1
+    packed = lo * span + hi
+    order = np.argsort(packed, kind="mergesort")
+    packed_sorted = packed[order]
+    start = np.ones(len(packed_sorted), dtype=bool)
+    start[1:] = packed_sorted[1:] != packed_sorted[:-1]
+    counts = np.diff(np.append(np.nonzero(start)[0], len(packed_sorted)))
+    first = np.nonzero(start)[0]
+    boundary = np.zeros(len(packed_sorted), dtype=bool)
+    boundary[first[counts == 1]] = True
+    bound = directed[order][boundary]
+    far_ids = np.unique(bound.ravel())
+    far = {int(vid): len(verts) + i for i, vid in enumerate(far_ids)}
+    extruded = verts[far_ids] + direction * margin
+    caps = []
+    cap_centers = []
     for loop in loops:
-        for vid in loop:
-            if vid not in far:
-                far[vid] = len(verts)
-                verts = np.vstack([verts, verts[vid] + direction * margin])
-    walls: list[tuple[int, int, int]] = []
-    for i, j in bound:
-        walls.append((j, i, far[i]))
-        walls.append((j, far[i], far[j]))
-    caps: list[tuple[int, int, int]] = []
-    for loop in loops:
-        cid = len(verts)
-        verts = np.vstack([verts, verts[[far[v] for v in loop]].mean(axis=0)])
+        cap_centers.append(extruded[[np.searchsorted(far_ids, v) for v in loop]].mean(axis=0))
+        cid = len(verts) + len(far_ids) + len(cap_centers) - 1
         loopset = set(loop)
         for i, j in bound:
-            if i in loopset and j in loopset:
-                caps.append((far[i], far[j], cid))
-    solid = trimesh.Trimesh(vertices=verts, faces=np.asarray(faces + walls + caps), process=False)
-    solid = _orient_faces(solid)
-    if float(solid.volume) < 0.0:
+            if int(i) in loopset and int(j) in loopset:
+                caps.append((far[int(i)], far[int(j)], cid))
+    walls = []
+    for i, j in bound:
+        walls.append((int(j), int(i), far[int(i)]))
+        walls.append((int(j), far[int(i)], far[int(j)]))
+    solid_verts = np.vstack([verts, extruded, np.asarray(cap_centers, dtype=np.float64)])
+    solid_faces = np.vstack([faces, np.asarray(walls, dtype=np.int64), np.asarray(caps, dtype=np.int64)])
+    solid = trimesh.Trimesh(vertices=solid_verts, faces=solid_faces, process=False)
+    if not _winding_ok(solid.faces):
+        solid = _orient_faces(solid)
+    if _signed_volume(solid.vertices, solid.faces) < 0.0:
         solid.faces = np.asarray(solid.faces)[:, ::-1]
     return solid, kept
 
@@ -148,13 +152,31 @@ def stitch_local_result(
         process=False,
     )
     patch = _Patch(kernel.vertices, kernel.faces)
-    seam = _open_edges(kept_mesh.faces)
+    # The kept boundary is the editable patch boundary. Scanning the smaller
+    # patch avoids an open-edge pass over every untouched face.
+    seam = _open_edges(np.asarray(mesh.faces, dtype=np.int64)[~kept])
     base_v = np.asarray(mesh.vertices, dtype=np.float64)
+    # Manifold writes float32 vertices, so a seam vertex is matched within the
+    # restore tolerance. A miss still lies on a kernel edge, and that edge is split.
+    from scipy.spatial import cKDTree
+
+    seam_ids = np.unique(np.asarray(seam, dtype=np.int64).ravel()) if len(seam) else np.zeros(0, dtype=np.int64)
+    kernel_tree = cKDTree(np.asarray(kernel.vertices, dtype=np.float64))
+    kept_to_patch: dict[int, int] = {}
+    missing: list[int] = []
+    if len(seam_ids):
+        dist, idx = kernel_tree.query(base_v[seam_ids], k=1)
+        for vid, gap, hit in zip(seam_ids, np.atleast_1d(dist), np.atleast_1d(idx)):
+            if float(gap) <= 1e-4:
+                kept_to_patch[int(vid)] = int(hit)
+            else:
+                missing.append(int(vid))
+    _imprint_seam_points(patch, base_v, missing, kept_to_patch)
     mapped: list[tuple[int, int]] = []
     ends: list[tuple[int, int]] = []
     for a, b in seam:
-        ia = patch.insert_point(base_v[int(a)])
-        ib = patch.insert_point(base_v[int(b)])
+        ia = kept_to_patch.get(int(a))
+        ib = kept_to_patch.get(int(b))
         if ia is None or ib is None:
             raise RuntimeError("kernel surface does not contain the unchanged seam")
         ends.append((ia, ib))
@@ -203,29 +225,126 @@ def stitch_local_result(
                     keep[other] = True
                     stack.append(other)
     remain = [face for face, flag in zip(patch.f, keep) if flag]
-    faces_out = [tuple(map(int, face)) for face in np.asarray(mesh.faces, dtype=np.int64)[kept]]
-    offset = len(base_v)
-    faces_out.extend((a + offset, b + offset, c + offset) for a, b, c in remain)
+    remain = _orient_patch(remain, mapped, kept_mesh.faces, seam, kept_to_patch)
+    kept_faces = np.asarray(mesh.faces, dtype=np.int64)[kept]
+    patch_faces = np.asarray(remain, dtype=np.int64)
+    if len(patch_faces):
+        patch_faces = patch_faces + len(base_v)
+        faces_out = np.vstack([kept_faces, patch_faces])
+    else:
+        faces_out = kept_faces
     combined = trimesh.Trimesh(
         vertices=np.vstack([base_v, patch.v]),
-        faces=np.asarray(faces_out, dtype=np.int64),
+        faces=faces_out,
         process=False,
     )
-    combined = _snap_close_vertices(combined)
+    combined = _snap_patch_to_base(combined, len(base_v))
+    # Kept faces were copied by index. Only the appended patch can hold a remesh
+    # child that landed outside the band, so the sliver scan stays on that patch.
+    patch_faces = np.zeros(len(combined.faces), dtype=bool)
+    patch_faces[int(kept.sum()) :] = True
+    combined = _pull_slivers_into_band(mesh, combined, kept, sel, candidates=patch_faces)
     combined = weld_mesh(combined)
-    if not combined.is_winding_consistent:
-        combined = _orient_faces(combined)
-    if float(combined.volume) < 0.0:
+    if _signed_volume(combined.vertices, combined.faces) < 0.0:
         combined.faces = np.asarray(combined.faces)[:, ::-1]
-    combined = weld_mesh(combined)
-    if not _watertight_faces(combined.faces):
-        raise RuntimeError("local kernel stitch left an open seam")
-    combined = _pull_slivers_into_band(mesh, combined, kept, sel)
-    if not combined.is_winding_consistent:
+    if not _winding_ok(combined.faces):
         combined = _orient_faces(combined)
-    if not _watertight_faces(combined.faces):
-        raise RuntimeError("local kernel stitch left an open seam")
+        if _signed_volume(combined.vertices, combined.faces) < 0.0:
+            combined.faces = np.asarray(combined.faces)[:, ::-1]
+        if not _winding_ok(combined.faces):
+            raise RuntimeError("local kernel stitch left an open seam")
     return combined
+
+
+def _signed_volume(vertices: np.ndarray, faces: np.ndarray) -> float:
+    verts = np.asarray(vertices, dtype=np.float64)
+    faces = np.asarray(faces, dtype=np.int64)
+    if len(faces) == 0:
+        return 0.0
+    a = verts[faces[:, 0]]
+    b = verts[faces[:, 1]]
+    c = verts[faces[:, 2]]
+    return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
+
+
+def _winding_ok(faces: np.ndarray) -> bool:
+    faces = np.asarray(faces, dtype=np.int64)
+    if len(faces) == 0:
+        return False
+    directed = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
+    lo = np.minimum(directed[:, 0], directed[:, 1])
+    hi = np.maximum(directed[:, 0], directed[:, 1])
+    span = int(max(int(hi.max()), int(lo.max()))) + 1
+    packed = lo * span + hi
+    order = np.argsort(packed, kind="mergesort")
+    packed = packed[order]
+    directed = directed[order]
+    if len(packed) % 2 or not bool(np.all(packed[0::2] == packed[1::2])):
+        return False
+    same = (directed[0::2, 0] == directed[1::2, 0]) & (directed[0::2, 1] == directed[1::2, 1])
+    return not bool(np.any(same))
+
+
+def _ordered_rows(soup: np.ndarray) -> np.ndarray:
+    tris = np.asarray(soup, dtype=np.float32)
+    if len(tris) == 0:
+        return np.zeros((0, 9), dtype=np.float32)
+    order = np.lexsort((tris[:, :, 2], tris[:, :, 1], tris[:, :, 0]), axis=1)
+    ordered = np.take_along_axis(tris, order[:, :, None], axis=1)
+    return np.ascontiguousarray(ordered.reshape(len(ordered), 9))
+
+
+def _row_keys(rows: np.ndarray) -> np.ndarray:
+    rows = np.ascontiguousarray(rows)
+    return rows.view(np.dtype((np.void, rows.dtype.itemsize * rows.shape[1]))).ravel()
+
+
+def _hash_rows(rows: np.ndarray) -> np.ndarray:
+    bits = np.ascontiguousarray(rows, dtype=np.float32).view(np.uint32)
+    hashed = np.zeros(len(rows), dtype=np.uint64)
+    for col in range(bits.shape[1]):
+        hashed = hashed * np.uint64(16777619) ^ bits[:, col].astype(np.uint64)
+    return hashed
+
+
+def _snap_patch_to_base(mesh: trimesh.Trimesh, base_count: int, tol: float = 1e-6) -> trimesh.Trimesh:
+    """Snap kernel vertices onto original vertices. Original coordinates stay put."""
+    from scipy.spatial import cKDTree
+
+    verts = np.asarray(mesh.vertices, dtype=np.float64).copy()
+    if base_count <= 0 or base_count >= len(verts):
+        return mesh
+    tree = cKDTree(verts[:base_count])
+    dist, idx = tree.query(verts[base_count:], k=1)
+    hit = np.asarray(dist) <= tol
+    if not np.any(hit):
+        return mesh
+    remap = np.arange(len(verts), dtype=np.int64)
+    patch_ids = np.nonzero(hit)[0] + base_count
+    remap[patch_ids] = np.asarray(idx)[hit]
+    faces = remap[np.asarray(mesh.faces, dtype=np.int64)]
+    keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
+    return trimesh.Trimesh(vertices=verts, faces=faces[keep], process=False)
+
+
+def _hashed_missing(rows: np.ndarray, base_hash: np.ndarray, base_ordered: np.ndarray) -> np.ndarray:
+    if len(rows) == 0:
+        return np.zeros(0, dtype=bool)
+    query_hash = _hash_rows(rows)
+    left = np.searchsorted(base_hash, query_hash, side="left")
+    right = np.searchsorted(base_hash, query_hash, side="right")
+    missing = left >= right
+    hit = np.nonzero(~missing)[0]
+    if len(hit) == 0 or len(base_ordered) == 0:
+        return missing
+    first = np.minimum(left[hit], len(base_ordered) - 1)
+    same = np.all(base_ordered[first] == rows[hit], axis=1)
+    missing[hit[same]] = False
+    collide = hit[(~same) & ((right[hit] - left[hit]) > 1)]
+    for i in collide:
+        if np.any(np.all(base_ordered[left[i] : right[i]] == rows[i], axis=1)):
+            missing[i] = False
+    return missing
 
 
 def _watertight_faces(faces: np.ndarray) -> bool:
@@ -233,17 +352,112 @@ def _watertight_faces(faces: np.ndarray) -> bool:
     if len(faces) == 0:
         return False
     edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
-    _uniq, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    return bool(np.all(counts == 2))
+    lo = np.minimum(edges[:, 0], edges[:, 1])
+    hi = np.maximum(edges[:, 0], edges[:, 1])
+    span = int(max(int(hi.max()), int(lo.max()))) + 1
+    packed = np.sort(lo * span + hi, kind="mergesort")
+    if len(packed) % 2:
+        return False
+    paired = packed[0::2] == packed[1::2]
+    if not bool(np.all(paired)):
+        return False
+    if len(packed) >= 4 and bool(np.any(packed[2::2] == packed[1:-1:2])):
+        return False
+    return True
+
+
+def _directed_boundary(faces: np.ndarray) -> dict[tuple[int, int], tuple[int, int]]:
+    directed: dict[tuple[int, int], tuple[int, int]] = {}
+    counts: dict[tuple[int, int], int] = defaultdict(int)
+    for face in np.asarray(faces, dtype=np.int64):
+        a, b, c = (int(v) for v in face)
+        for u, v in ((a, b), (b, c), (c, a)):
+            key = tuple(sorted((u, v)))
+            counts[key] += 1
+            directed[key] = (u, v)
+    return {key: directed[key] for key, count in counts.items() if count == 1}
+
+
+def _orient_patch(faces, seam_edges, kept_faces, kept_seam, kept_to_patch) -> list[tuple[int, int, int]]:
+    """Wind the edited patch so each seam edge runs opposite the kept boundary."""
+    oriented = [tuple(map(int, face)) for face in faces]
+    if not oriented:
+        return oriented
+    edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for idx, (a, b, c) in enumerate(oriented):
+        for u, v in ((a, b), (b, c), (c, a)):
+            edge_faces[tuple(sorted((u, v)))].append(idx)
+    seen = [False] * len(oriented)
+    start = 0
+    seam = {tuple(sorted((int(a), int(b)))) for a, b in seam_edges}
+    for idx, (a, b, c) in enumerate(oriented):
+        if any(tuple(sorted(edge)) in seam for edge in ((a, b), (b, c), (c, a))):
+            start = idx
+            break
+    stack = [start]
+    seen[start] = True
+    while stack:
+        idx = stack.pop()
+        a, b, c = oriented[idx]
+        for u, v in ((a, b), (b, c), (c, a)):
+            for other in edge_faces[tuple(sorted((u, v)))]:
+                if other == idx or seen[other]:
+                    continue
+                oa, ob, oc = oriented[other]
+                if (u, v) in {(oa, ob), (ob, oc), (oc, oa)}:
+                    oriented[other] = (oa, oc, ob)
+                seen[other] = True
+                stack.append(other)
+    seam_keys = {tuple(sorted((int(a), int(b)))) for a, b in kept_seam}
+    kept_dir: dict[tuple[int, int], tuple[int, int]] = {}
+    kept_arr = np.asarray(kept_faces, dtype=np.int64)
+    if len(kept_arr) and seam_keys:
+        directed = np.concatenate([kept_arr[:, [0, 1]], kept_arr[:, [1, 2]], kept_arr[:, [2, 0]]], axis=0)
+        seam_lo = np.fromiter((min(a, b) for a, b in seam_keys), dtype=np.int64, count=len(seam_keys))
+        seam_hi = np.fromiter((max(a, b) for a, b in seam_keys), dtype=np.int64, count=len(seam_keys))
+        span = int(max(int(directed.max()), int(seam_hi.max()) if len(seam_hi) else 0)) + 1
+        seam_packed = np.sort(seam_lo * span + seam_hi)
+        edge_lo = np.minimum(directed[:, 0], directed[:, 1])
+        edge_hi = np.maximum(directed[:, 0], directed[:, 1])
+        packed = edge_lo * span + edge_hi
+        hit = np.isin(packed, seam_packed)
+        for u, v in directed[hit]:
+            kept_dir[tuple(sorted((int(u), int(v))))] = (int(u), int(v))
+    patch_dir: dict[tuple[int, int], tuple[int, int]] = {}
+    for a, b, c in oriented:
+        for u, v in ((a, b), (b, c), (c, a)):
+            patch_dir[tuple(sorted((u, v)))] = (u, v)
+    flip = False
+    for a, b in kept_seam:
+        key = tuple(sorted((int(a), int(b))))
+        if key not in kept_dir or int(a) not in kept_to_patch or int(b) not in kept_to_patch:
+            continue
+        ia, ib = kept_to_patch[int(a)], kept_to_patch[int(b)]
+        pkey = tuple(sorted((ia, ib)))
+        if pkey not in patch_dir:
+            continue
+        kept_same = kept_dir[key] == (int(a), int(b))
+        patch_same = patch_dir[pkey] == (ia, ib)
+        if kept_same == patch_same:
+            flip = True
+        break
+    if flip:
+        oriented = [(a, c, b) for a, b, c in oriented]
+    return oriented
 
 
 def _orient_faces(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
     """Make adjacent faces wind opposite ways, starting from face 0."""
     faces = np.asarray(mesh.faces, dtype=np.int64).copy()
-    edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
-    for idx, (a, b, c) in enumerate(faces):
-        for u, v in ((int(a), int(b)), (int(b), int(c)), (int(c), int(a))):
-            edge_faces[tuple(sorted((u, v)))].append(idx)
+    packed, owners, _span = _edge_owners(faces)
+    # Pair the two faces on each manifold edge once, then walk those pairs.
+    paired = packed[0::2] == packed[1::2]
+    left = owners[0::2][paired]
+    right = owners[1::2][paired]
+    adj: list[list[int]] = [[] for _ in range(len(faces))]
+    for a, b in zip(left.tolist(), right.tolist()):
+        adj[a].append(b)
+        adj[b].append(a)
     seen = np.zeros(len(faces), dtype=bool)
     for start in range(len(faces)):
         if seen[start]:
@@ -253,18 +467,200 @@ def _orient_faces(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
         while stack:
             idx = stack.pop()
             a, b, c = (int(v) for v in faces[idx])
-            for u, v in ((a, b), (b, c), (c, a)):
-                for other in edge_faces[tuple(sorted((u, v)))]:
-                    if other == idx or seen[other]:
-                        continue
-                    oa, ob, oc = (int(x) for x in faces[other])
-                    directed = {(oa, ob), (ob, oc), (oc, oa)}
-                    if (u, v) in directed:
-                        faces[other] = faces[other][::-1]
-                    seen[other] = True
-                    stack.append(other)
+            directed = {(a, b), (b, c), (c, a)}
+            for other in adj[idx]:
+                if seen[other]:
+                    continue
+                oa, ob, oc = (int(v) for v in faces[other])
+                if directed & {(oa, ob), (ob, oc), (oc, oa)}:
+                    faces[other] = faces[other][::-1]
+                seen[other] = True
+                stack.append(other)
     mesh.faces = faces
     return mesh
+
+
+def _edge_owners(faces: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
+    faces = np.asarray(faces, dtype=np.int64)
+    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
+    owners = np.tile(np.arange(len(faces), dtype=np.int64), 3)
+    lo = np.minimum(edges[:, 0], edges[:, 1])
+    hi = np.maximum(edges[:, 0], edges[:, 1])
+    span = int(faces.max()) + 1 if len(faces) else 1
+    packed = lo * span + hi
+    order = np.argsort(packed, kind="mergesort")
+    return packed[order], owners[order], span
+
+
+def _edge_neighbors(packed: np.ndarray, owners: np.ndarray, span: int, a: int, b: int) -> np.ndarray:
+    key = min(a, b) * span + max(a, b)
+    left = int(np.searchsorted(packed, key, side="left"))
+    right = int(np.searchsorted(packed, key, side="right"))
+    return owners[left:right]
+
+
+class _SubsetEdgeIndex:
+    """Neighbor lookup limited to faces that touch a small illegal patch."""
+
+    def __init__(self, faces: np.ndarray, face_ids: np.ndarray):
+        self.overlay: dict[tuple[int, int], list[int]] = {}
+        for face_id in face_ids:
+            self.add(int(face_id), faces[int(face_id)])
+
+    def neighbors(self, a: int, b: int) -> list[int]:
+        return list(self.overlay.get((min(a, b), max(a, b)), []))
+
+    def drop(self, face_id: int, face: np.ndarray) -> None:
+        a, b, c = (int(v) for v in face)
+        for u, v in ((a, b), (b, c), (c, a)):
+            key = (min(u, v), max(u, v))
+            owners = self.overlay.get(key, [])
+            self.overlay[key] = [other for other in owners if other != face_id]
+
+    def add(self, face_id: int, face: np.ndarray) -> None:
+        a, b, c = (int(v) for v in face)
+        for u, v in ((a, b), (b, c), (c, a)):
+            key = (min(u, v), max(u, v))
+            owners = self.overlay.setdefault(key, [])
+            if face_id not in owners:
+                owners.append(face_id)
+
+
+class _EdgeIndex:
+    """Neighbor lookup on a sorted edge index, with edits kept in a small overlay."""
+
+    def __init__(self, faces: np.ndarray):
+        self.packed, self.owners, self.span = _edge_owners(faces)
+        self.overlay: dict[int, list[int]] = {}
+
+    def neighbors(self, a: int, b: int) -> list[int]:
+        key = min(a, b) * self.span + max(a, b)
+        hit = self.overlay.get(key)
+        if hit is not None:
+            return hit
+        found = _edge_neighbors(self.packed, self.owners, self.span, a, b)
+        return [int(face) for face in found]
+
+    def _mutable(self, a: int, b: int) -> list[int]:
+        key = min(a, b) * self.span + max(a, b)
+        hit = self.overlay.get(key)
+        if hit is None:
+            hit = self.neighbors(a, b)
+            self.overlay[key] = hit
+        return hit
+
+    def drop(self, face_id: int, face: np.ndarray) -> None:
+        a, b, c = (int(v) for v in face)
+        for u, v in ((a, b), (b, c), (c, a)):
+            owners = self._mutable(u, v)
+            self.overlay[min(u, v) * self.span + max(u, v)] = [other for other in owners if other != face_id]
+
+    def add(self, face_id: int, face: np.ndarray) -> None:
+        a, b, c = (int(v) for v in face)
+        for u, v in ((a, b), (b, c), (c, a)):
+            owners = self._mutable(u, v)
+            if face_id not in owners:
+                owners.append(face_id)
+
+
+def _split_faces_on_edge(faces: np.ndarray, i: int, j: int, k: int) -> np.ndarray | None:
+    """Replace every face on edge (i, j) with two faces that meet at vertex k."""
+    hit = np.any(faces == i, axis=1) & np.any(faces == j, axis=1)
+    if not bool(hit.any()):
+        return None
+    children = []
+    for a, b, c in faces[hit]:
+        a, b, c = int(a), int(b), int(c)
+        if {a, b} == {i, j}:
+            children.extend([(a, k, c), (k, b, c)])
+        elif {b, c} == {i, j}:
+            children.extend([(b, k, a), (k, c, a)])
+        else:
+            children.extend([(c, k, b), (k, a, b)])
+    return np.vstack([faces[~hit], np.asarray(children, dtype=np.int64)])
+
+
+def _imprint_seam_points(
+    patch: _Patch,
+    base_v: np.ndarray,
+    missing: list[int],
+    kept_to_patch: dict[int, int],
+) -> None:
+    """Place each missing seam vertex on the kernel edge that already contains it."""
+    if not missing:
+        return
+    faces = np.asarray(patch.f, dtype=np.int64)
+    edges = np.unique(
+        np.sort(
+            np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0),
+            axis=1,
+        ),
+        axis=0,
+    )
+    pending = list(missing)
+    guard = 0
+    faces_np = np.asarray(patch.f, dtype=np.int64)
+    while pending and guard < len(missing) + 2:
+        guard += 1
+        points = base_v[np.asarray(pending, dtype=np.int64)]
+        starts = patch.v[edges[:, 0]]
+        ends_xyz = patch.v[edges[:, 1]]
+        direction = ends_xyz - starts
+        length2 = np.einsum("ij,ij->i", direction, direction)
+        placed: list[int] = []
+        groups: dict[tuple[int, int], list[tuple[float, int]]] = {}
+        for vid, point in zip(pending, points):
+            delta = point - starts
+            denom = np.maximum(length2, 1e-18)
+            t = np.clip(np.einsum("ij,ij->i", delta, direction) / denom, 0.0, 1.0)
+            proj = starts + t[:, None] * direction
+            dist = np.linalg.norm(proj - point, axis=1)
+            hit = int(np.argmin(dist))
+            if float(dist[hit]) > 1e-4 or not (1e-5 < float(t[hit]) < 1.0 - 1e-5):
+                patch.f = [tuple(map(int, face)) for face in faces_np]
+                inserted = patch.insert_point(point)
+                if inserted is None:
+                    raise RuntimeError("kernel surface does not contain the unchanged seam")
+                kept_to_patch[int(vid)] = int(inserted)
+                placed.append(int(vid))
+                faces_np = np.asarray(patch.f, dtype=np.int64)
+                continue
+            edge = (int(edges[hit, 0]), int(edges[hit, 1]))
+            groups.setdefault(edge, []).append((float(t[hit]), int(vid)))
+        # Split the far end of each edge first so an earlier split does not move
+        # a later point onto a child edge that this pass has not named yet.
+        for (i, j), hits in groups.items():
+            hits.sort(reverse=True)
+            current_j = j
+            for _t, vid in hits:
+                k = len(patch.v)
+                split_faces = _split_faces_on_edge(faces_np, i, current_j, k)
+                if split_faces is None:
+                    patch.f = [tuple(map(int, face)) for face in faces_np]
+                    split = patch.insert_point(base_v[vid])
+                    if split is None:
+                        raise RuntimeError("kernel surface does not contain the unchanged seam")
+                    kept_to_patch[int(vid)] = int(split)
+                    faces_np = np.asarray(patch.f, dtype=np.int64)
+                else:
+                    patch.v = np.vstack([patch.v, base_v[vid]])
+                    faces_np = split_faces
+                    kept_to_patch[int(vid)] = k
+                placed.append(int(vid))
+                current_j = int(kept_to_patch[int(vid)])
+        pending = [vid for vid in pending if vid not in set(placed)]
+        if pending:
+            edges = np.unique(
+                np.sort(
+                    np.concatenate([faces_np[:, [0, 1]], faces_np[:, [1, 2]], faces_np[:, [2, 0]]], axis=0),
+                    axis=1,
+                ),
+                axis=0,
+            )
+    patch.f = [tuple(map(int, face)) for face in faces_np]
+    patch._touch_faces()
+    if pending:
+        raise RuntimeError("kernel surface does not contain the unchanged seam")
 
 
 def _pull_slivers_into_band(
@@ -272,6 +668,7 @@ def _pull_slivers_into_band(
     out: trimesh.Trimesh,
     kept: np.ndarray,
     sel: SelectionSpec,
+    candidates: np.ndarray | None = None,
 ) -> trimesh.Trimesh:
     """Flip a band edge when a remesh child landed strictly outside the band.
 
@@ -279,63 +676,136 @@ def _pull_slivers_into_band(
     it. The neighbor across the band still hits the band, and one edge flip puts
     both triangles back on the editable side without moving a kept vertex.
     """
-    base_keys = set(soup_keys(np.asarray(base.vertices)[np.asarray(base.faces)[kept]]))
     faces = np.asarray(out.faces, dtype=np.int64).copy()
     verts = np.asarray(out.vertices, dtype=np.float64)
-    strict = triangle_mask(verts, faces, sel, mode="outside_strict")
-    strict_idx = np.nonzero(strict)[0]
-    keys = soup_keys(verts[faces[strict_idx]]) if len(strict_idx) else []
-    illegal = [int(strict_idx[i]) for i, key in enumerate(keys) if key not in base_keys]
+    # A remesh child can land outside the clip box. The scan stays off the clip
+    # box, and it stays off faces that were copied from the input by index.
+    if candidates is None:
+        scan_idx = np.arange(len(faces), dtype=np.int64)
+    else:
+        scan_idx = np.nonzero(np.asarray(candidates, dtype=bool))[0]
+    # Copied faces stay strict-outside, so a flip cannot treat one as a band neighbor.
+    strict = np.ones(len(faces), dtype=bool)
+    if len(scan_idx):
+        strict[scan_idx] = triangle_mask(verts, faces[scan_idx], sel, mode="outside_strict")
+    # Only scanned faces can be new. Copied faces were marked strict so a flip
+    # will not treat them as band neighbors, and they must not enter the hash.
+    strict_idx = scan_idx[strict[scan_idx]] if len(scan_idx) else scan_idx
+    # No patch face landed outside the band, so the kept-face hash is unused.
+    if len(strict_idx) == 0:
+        return out
+    base_soup = np.asarray(base.vertices)[np.asarray(base.faces)[kept]]
+    query_rows = _ordered_rows(verts[faces[strict_idx]])
+    if len(strict_idx) <= 32:
+        base_ordered = _ordered_rows(base_soup)
+        missing = np.ones(len(query_rows), dtype=bool)
+        for i, row in enumerate(query_rows):
+            missing[i] = not bool(np.any(np.all(base_ordered == row, axis=1)))
+        base_hash = None
+    else:
+        base_ordered = _ordered_rows(base_soup)
+        base_hash = _hash_rows(base_ordered)
+        hash_order = np.argsort(base_hash, kind="mergesort")
+        base_hash = base_hash[hash_order]
+        base_ordered = base_ordered[hash_order]
+        missing = _hashed_missing(query_rows, base_hash, base_ordered)
+    illegal = [int(strict_idx[i]) for i in np.nonzero(missing)[0]]
     if not illegal:
         return out
-    edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
-    for idx, face in enumerate(faces):
-        for a, b in ((int(face[0]), int(face[1])), (int(face[1]), int(face[2])), (int(face[2]), int(face[0]))):
-            edge_faces[tuple(sorted((a, b)))].append(idx)
-    for _ in range(max(8, len(illegal) * 4)):
-        if not illegal:
-            break
+    # A handful of patch faces only need neighbors among faces that touch them.
+    touch = None
+    if len(illegal) <= 32:
+        seed = np.unique(faces[np.asarray(illegal, dtype=np.int64)])
+        touch = np.nonzero(np.isin(faces, seed).any(axis=1))[0]
+    index = _EdgeIndex(faces) if touch is None or len(touch) > 20000 else _SubsetEdgeIndex(faces, touch)
+    deferred: list[int] = []
+    guard = 0
+    limit = max(16, len(illegal) * 8)
+    while illegal and guard < limit:
+        guard += 1
+        idx = illegal.pop(0)
+        if not strict[idx]:
+            continue
+        row = _ordered_rows(verts[faces[idx : idx + 1]])[0]
+        if base_hash is None:
+            if bool(np.any(np.all(base_ordered == row, axis=1))):
+                continue
+        elif not bool(_hashed_missing(row.reshape(1, 9), base_hash, base_ordered)[0]):
+            continue
         flipped = False
-        idx = illegal[0]
         face = faces[idx]
+        nbr = -1
         for a, b, c in (
             (int(face[0]), int(face[1]), int(face[2])),
             (int(face[1]), int(face[2]), int(face[0])),
             (int(face[2]), int(face[0]), int(face[1])),
         ):
-            nbrs = [other for other in edge_faces[tuple(sorted((a, b)))] if other != idx]
+            nbrs = [other for other in index.neighbors(a, b) if other != idx]
             if len(nbrs) != 1 or strict[nbrs[0]]:
+                continue
+            if candidates is not None and not bool(candidates[nbrs[0]]):
                 continue
             other = faces[nbrs[0]]
             tips = [int(v) for v in other if int(v) not in (a, b)]
             if len(tips) != 1:
                 continue
             tip = tips[0]
-            if tuple(sorted((c, tip))) in edge_faces:
+            if index.neighbors(c, tip):
                 continue
             cand = np.array([[a, c, tip], [c, b, tip]], dtype=np.int64)
             if triangle_mask(verts, cand, sel, mode="outside_strict").any():
                 continue
-            for u, v in ((a, b), (b, c), (c, a)):
-                edge_faces[tuple(sorted((u, v)))].remove(idx)
-            for u, v in ((int(other[0]), int(other[1])), (int(other[1]), int(other[2])), (int(other[2]), int(other[0]))):
-                edge_faces[tuple(sorted((u, v)))].remove(nbrs[0])
+            nbr = nbrs[0]
+            index.drop(idx, faces[idx])
+            index.drop(nbr, faces[nbr])
             faces[idx] = (a, c, tip)
-            faces[nbrs[0]] = (c, b, tip)
-            for fi in (idx, nbrs[0]):
+            faces[nbr] = (c, b, tip)
+            index.add(idx, faces[idx])
+            index.add(nbr, faces[nbr])
+            for fi in (idx, nbr):
                 fa, fb, fc = (int(v) for v in faces[fi])
                 for u, v in ((fa, fb), (fb, fc), (fc, fa)):
-                    edge_faces[tuple(sorted((u, v)))].append(fi)
+                    others = [other for other in index.neighbors(u, v) if other not in (idx, nbr)]
+                    if len(others) != 1:
+                        continue
+                    oa, ob, oc = (int(x) for x in faces[others[0]])
+                    if (u, v) in {(oa, ob), (ob, oc), (oc, oa)}:
+                        index.drop(fi, faces[fi])
+                        faces[fi] = faces[fi][::-1]
+                        index.add(fi, faces[fi])
+                    break
+            # Only the two flipped faces changed. Remasking the whole mesh after
+            # each flip made a 1.31M smooth spend minutes in triangle_mask.
+            pair = faces[[idx, nbr]]
+            pair_strict = triangle_mask(verts, pair, sel, mode="outside_strict")
+            strict[idx] = bool(pair_strict[0])
+            strict[nbr] = bool(pair_strict[1])
             flipped = True
             break
         if not flipped:
-            illegal.pop(0)
+            deferred.append(idx)
             continue
-        strict = triangle_mask(verts, faces, sel, mode="outside_strict")
-        strict_idx = np.nonzero(strict)[0]
-        keys = soup_keys(verts[faces[strict_idx]]) if len(strict_idx) else []
-        illegal = [int(strict_idx[i]) for i, key in enumerate(keys) if key not in base_keys]
-    return weld_mesh(trimesh.Trimesh(vertices=verts, faces=faces, process=False))
+        # A face that could not flip earlier can flip after its neighbor changes.
+        retry = []
+        seen = set()
+        for fi in deferred + [idx, nbr] + illegal:
+            if fi in seen or not strict[fi]:
+                continue
+            seen.add(fi)
+            retry.append(int(fi))
+        deferred = []
+        illegal = []
+        if retry:
+            retry_rows = _ordered_rows(verts[faces[retry]])
+            if base_hash is None:
+                missing = np.array(
+                    [not bool(np.any(np.all(base_ordered == row, axis=1))) for row in retry_rows],
+                    dtype=bool,
+                )
+            else:
+                missing = _hashed_missing(retry_rows, base_hash, base_ordered)
+            illegal = [fi for fi, miss in zip(retry, missing) if bool(miss)]
+    return trimesh.Trimesh(vertices=verts, faces=faces, process=False)
 
 
 def run_local_kernel(
