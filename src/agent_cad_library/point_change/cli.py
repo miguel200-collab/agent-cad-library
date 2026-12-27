@@ -37,6 +37,12 @@ def main(argv: list[str] | None = None) -> int:
     p_bench = sub.add_parser("bench", help="Run benchmark suite")
     p_bench.add_argument("--quick", action="store_true")
 
+    p_view = sub.add_parser("view", help="Local web viewer for mesh picking and edits")
+    p_view.add_argument("mesh")
+    p_view.add_argument("--host", default="127.0.0.1")
+    p_view.add_argument("--port", type=int, default=8765)
+    p_view.add_argument("--variant-store", default=None)
+
     args = parser.parse_args(argv)
 
     if args.cmd == "apply":
@@ -75,6 +81,17 @@ def main(argv: list[str] | None = None) -> int:
         from scripts.run_point_change_benchmarks import main as bench_main
 
         return bench_main(quick=args.quick)
+
+    if args.cmd == "view":
+        from agent_cad_library.point_change.viewer_server import serve_viewer
+
+        serve_viewer(
+            args.mesh,
+            host=args.host,
+            port=args.port,
+            variant_store=args.variant_store,
+        )
+        return 0
 
     return 1
 

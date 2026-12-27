@@ -32,6 +32,8 @@ apply_change("part.stl", {
 
 CLI: `uv run point-change apply part.stl request.json -o /tmp/out`
 
+**Viewer:** build once (`cd viewer && npm ci && npm run build`), then `uv run point-change view part.stl`. Box-select or shift-click faces, pick an op, export JSON or Apply. An agent can apply exported JSON with the same `point-change apply` command above.
+
 Short requests expand to schema v1. Ops: `cut_slab`, `local_offset`, `blend_smooth`, `add_ring`, `fillet_region`, `mirror`, `loft`, `extrude`, `boolean`, `clip`, `compose`. Aliases: `cut`, `thicken`, `smooth`, `fillet`. Region selectors: `box`, `z_range`, `plane`, `face_ids`, plus the `part` / `card_hash` seam. Schema: `schemas/change_request.v1.json`. Examples: `examples/change_requests/`.
 
 ## Flow

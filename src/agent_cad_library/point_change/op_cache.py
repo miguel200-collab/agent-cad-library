@@ -44,7 +44,7 @@ def mesh_hash(mesh: trimesh.Trimesh) -> str:
 
 def cache_key(mesh: trimesh.Trimesh, op: str, params: dict[str, Any], selection: dict[str, Any]) -> str:
     payload = {
-        "version": 15,
+        "version": 16,
         "mesh": mesh_hash(mesh),
         "op": op,
         "params": params,

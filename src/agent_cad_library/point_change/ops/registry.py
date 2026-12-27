@@ -46,6 +46,7 @@ def run_op(
     cached = lookup(key)
     if cached is not None:
         return cached
+    sel = sel.resolve_face_ids(mesh)
     out, meta = OP_REGISTRY[op](mesh, params, sel)
     store(key, out, meta)
     return out, meta

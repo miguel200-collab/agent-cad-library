@@ -13,7 +13,11 @@ from agent_cad_library.point_change.mesh_geom import (
     boundary_loops,
     weld_mesh,
 )
-from agent_cad_library.point_change.ops.kernel_region import _box_solid, selection_clip_box
+from agent_cad_library.point_change.ops.kernel_region import (
+    _box_solid,
+    selection_clip_box,
+    selection_clip_solid,
+)
 from agent_cad_library.point_change.seam_restore import (
     _chain_on_segment,
     _open_edges,
@@ -108,6 +112,33 @@ def _seed_centroids(centroids: np.ndarray, sel: SelectionSpec) -> np.ndarray:
             hit |= signed <= 0.0
         else:
             hit |= signed >= 0.0
+    return hit
+
+
+def _seed_face_ids(centroids: np.ndarray, mesh: trimesh.Trimesh, sel: SelectionSpec) -> np.ndarray:
+    """Seed kernel faces whose centroid stays near a selected triangle."""
+    hit = np.zeros(len(centroids), dtype=bool)
+    if not (sel.face_ids or sel.face_triangles):
+        return hit
+    from agent_cad_library.point_change.selection import _closest_point_on_triangle
+
+    if sel.face_triangles:
+        selected = np.asarray(sel.face_triangles, dtype=np.float64)
+    else:
+        faces = np.asarray(mesh.faces, dtype=np.int64)
+        verts = np.asarray(mesh.vertices, dtype=np.float64)
+        ids = [int(i) for i in sel.face_ids if 0 <= int(i) < len(faces)]
+        if not ids:
+            return hit
+        selected = verts[faces[ids]]
+    # Offset and fillet move the selected surface by the edit radius. The
+    # transition band is the allowed seed distance on this mesh.
+    band = float(sel.transition_band_mm) + 1e-6
+    for i, centroid in enumerate(centroids):
+        for tri in selected:
+            if float(np.linalg.norm(_closest_point_on_triangle(centroid, tri) - centroid)) <= band:
+                hit[i] = True
+                break
     return hit
 
 
@@ -251,6 +282,8 @@ def stitch_local_result(
     centroids = np.array([patch.v[list(face)].mean(axis=0) for face in patch.f], dtype=np.float64)
     inside = _seed_centroids(centroids, sel)
     inside = _seed_isolated_components(mesh, kept, sel, centroids, inside)
+    if not inside.any():
+        inside = _seed_face_ids(centroids, mesh, sel)
     if not inside.any() and sel.axis_aligned_box is not None:
         band = float(sel.transition_band_mm)
         mn = np.asarray(sel.axis_aligned_box[0], dtype=np.float64) - band
@@ -328,7 +361,10 @@ def stitch_local_result(
     if _signed_volume(combined.vertices, combined.faces) < 0.0:
         combined.faces = np.asarray(combined.faces)[:, ::-1]
     if not _winding_ok(combined.faces):
-        combined = _orient_faces(combined)
+        try:
+            combined = _orient_faces(combined)
+        except ValueError as exc:
+            raise RuntimeError("local kernel stitch left an open seam") from exc
         if _signed_volume(combined.vertices, combined.faces) < 0.0:
             combined.faces = np.asarray(combined.faces)[:, ::-1]
         if not _winding_ok(combined.faces):
@@ -902,12 +938,37 @@ def run_local_kernel(
         solid_m = to_manifold(solid, repair=True)
         edited = edit_piece(solid_m, None)
         return weld_mesh(from_manifold(edited))
-    mn, mx = selection_clip_box(base, sel)
-    box = _box_solid(mn, mx)
+    if (sel.face_ids or sel.face_triangles) and not (
+        sel.axis_aligned_box or sel.oriented_box or sel.plane or sel.z_range
+    ):
+        # A face-id patch is not a box. Clipping the offset to the triangle
+        # band keeps the original seam vertices on the kernel surface.
+        box = selection_clip_solid(base, sel)
+    else:
+        mn, mx = selection_clip_box(base, sel)
+        box = _box_solid(mn, mx)
     solid_m = to_manifold(solid, repair=True)
     piece = solid_m ^ box
     if piece.is_empty():
         raise RuntimeError("selection clip produced an empty solid")
     edited = edit_piece(piece, box)
     kernel = weld_mesh(from_manifold((solid_m - box) + edited))
-    return stitch_local_result(base, kernel, kept, sel)
+    try:
+        return stitch_local_result(base, kernel, kept, sel)
+    except RuntimeError:
+        # A large face-id patch can leave the local seam on the kernel without
+        # separating the edited skin from the closing cap. Edit the whole solid
+        # and restore the original outside triangles.
+        return _whole_mesh_kernel(base, sel, box, edit_piece)
+
+
+def _whole_mesh_kernel(mesh: trimesh.Trimesh, sel: SelectionSpec, box, edit_piece: Callable) -> trimesh.Trimesh:
+    from agent_cad_library.point_change.boolean_hybrid import restore_outside
+
+    solid = to_manifold(weld_mesh(mesh))
+    piece = solid ^ box
+    if piece.is_empty():
+        raise RuntimeError("selection clip produced an empty solid")
+    edited = edit_piece(piece, box)
+    kernel = weld_mesh(from_manifold((solid - box) + edited))
+    return restore_outside(mesh, kernel, sel)

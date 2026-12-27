@@ -51,6 +51,9 @@ point-change = "agent_cad_library.point_change.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_cad_library", "src/build123d_mcp"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"src/agent_cad_library/point_change/static" = "agent_cad_library/point_change/static"
+
 [dependency-groups]
 dev = [
     "pytest",
@@ -60,6 +63,8 @@ dev = [
     "ruff",
     "tiktoken",
     "trimesh",
+    "playwright>=1.49",
+    "fast-simplification>=0.1.0",
 ]
 
 [tool.pytest.ini_options]
