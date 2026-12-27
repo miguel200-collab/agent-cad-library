@@ -12,6 +12,22 @@ uv run pytest
 
 See **SKILL.md** for the agent workflow and **HANDOFF.md** for integration details.
 
+### Point-change mesh edits
+
+Local selection-based edits on STL/3MF with automatic checks, variant history, and Bambu-ready 3MF export.
+
+A short request is one line, for example `{"op":"thicken","region":{"z_range":[10,20],"band":1},"by":0.4}`. It expands to schema v1. Region selectors are `box`, `z_range`, `plane`, and `face_ids`. The `part` and `card_hash` fields stay accepted and unresolved until part cards exist. Examples are in `examples/change_requests/`.
+
+Booleans, offsets, fillets, clips, and default smoothing call manifold3d. OpenCascade is not used on imported STL, because those meshes have no analytic edges. The engine edits the selected patch and copies the original outside faces back by index. An op cache skips a step when the mesh hash, op, params, and selection are unchanged.
+
+```bash
+uv run point-change apply model.stl change.json -o /tmp/out
+uv run pytest tests/ -q
+uv run python scripts/run_point_change_benchmarks.py --quick
+```
+
+Private acceptance meshes stay outside the repo. Run `uv run python scripts/acceptance/run_all.py --fixtures DIR`. CI uses generated fixtures under `tests/fixtures/generated/` and the public examples in `examples/change_requests/`.
+
 ## Use it locally
 
 You do **not** need GitHub Actions or your own Git remote to run the MCP server. A git repo (private is fine) is optional and only matters if you use `save()` to version custom models under `models/`.

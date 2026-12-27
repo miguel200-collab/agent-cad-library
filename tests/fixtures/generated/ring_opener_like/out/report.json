@@ -1,0 +1,146 @@
+{
+  "watertight": true,
+  "winding_consistent": true,
+  "single_body": true,
+  "body_count": 1,
+  "manifold_edges": true,
+  "min_wall": {
+    "value_mm": 2.707551925491231,
+    "method": "inward_ray_pair",
+    "resolution_mm": 1.1,
+    "samples": 4000
+  },
+  "overhang": {
+    "angle_deg": 45.0,
+    "bed_contact_z_max_mm": 0.05,
+    "bed_contact_area_mm2": 8725.694326582821,
+    "overhang_area_mm2": 0.0,
+    "overhang_pct": 0.0,
+    "total_area_mm2": 20792.51176199461
+  },
+  "unchanged_region": {
+    "passed": true,
+    "triangles_checked": 14,
+    "triangles_checked_after": 14,
+    "triangles_missing_forward": 0,
+    "triangles_extra_reverse": 0,
+    "max_vertex_deviation_mm": 0.0,
+    "method": "two_way_byte_identity",
+    "transition_band_mm": 0.5,
+    "rigid_regions": [],
+    "steps": [
+      {
+        "passed": true,
+        "triangles_checked": 14,
+        "triangles_checked_after": 14,
+        "triangles_missing_forward": 0,
+        "triangles_extra_reverse": 0,
+        "max_vertex_deviation_mm": 0.0,
+        "method": "two_way_byte_identity",
+        "transition_band_mm": 0.5,
+        "rigid_regions": []
+      }
+    ]
+  },
+  "rigid_region": null,
+  "bbox_before_mm": [
+    [
+      -35.0,
+      -55.0,
+      -3.0
+    ],
+    [
+      57.0,
+      55.0,
+      6.0
+    ]
+  ],
+  "bbox_after_mm": [
+    [
+      -35.0,
+      -55.0,
+      -3.0
+    ],
+    [
+      57.8,
+      55.0,
+      6.8
+    ]
+  ],
+  "volume_before_mm3": 55471.64,
+  "volume_after_mm3": 58774.02,
+  "volume_delta_mm3": 3302.38,
+  "mass_before": {
+    "pla_solid_g": 68.78,
+    "pla_estimated_print_g": 30.78,
+    "density_g_cm3": 1.24,
+    "infill": 0.15,
+    "shell_factor": 0.35
+  },
+  "mass_after": {
+    "pla_solid_g": 72.88,
+    "pla_estimated_print_g": 32.61,
+    "density_g_cm3": 1.24,
+    "infill": 0.15,
+    "shell_factor": 0.35
+  },
+  "content_hash_after": "dd2fcbea177e7d2b86653aa1c90eed96f74727c117aa474edf6e5e0e4905829e",
+  "volume_method": "signed_divergence_after_weld",
+  "watertight_method": "welded_edge_count",
+  "passed": true,
+  "op": "fillet_region",
+  "ops": [
+    "fillet_region"
+  ],
+  "params": {
+    "radius_mm": 0.8
+  },
+  "source_file_sha256": "90322fc4cef114f08fed2b87a2ed3a529667d3fb4f354ebbf0b4842ebc7024a7",
+  "note": null,
+  "export_transform_4x4": [
+    [
+      1.0,
+      0.0,
+      0.0,
+      35.0
+    ],
+    [
+      0.0,
+      1.0,
+      0.0,
+      55.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      3.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "step_meta": [
+    {
+      "op": "fillet_region",
+      "meta": {
+        "radius_mm": 0.8,
+        "kernel": "manifold3d.minkowski_sum"
+      },
+      "unchanged": {
+        "passed": true,
+        "triangles_checked": 14,
+        "triangles_checked_after": 14,
+        "triangles_missing_forward": 0,
+        "triangles_extra_reverse": 0,
+        "max_vertex_deviation_mm": 0.0,
+        "method": "two_way_byte_identity",
+        "transition_band_mm": 0.5,
+        "rigid_regions": []
+      }
+    }
+  ]
+}

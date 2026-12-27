@@ -1,0 +1,1 @@
+{"ops":[{"op":"boolean","region":{"box":[[0,-40,0],[22,-6,8]],"band":1},"mode":"difference","box":{"min":[4,-28,1],"max":[12,-16,5]}},{"op":"boolean","region":{"box":[[48,-40,0],[70,-6,8]],"band":1},"mode":"difference","box":{"min":[54,-28,1],"max":[62,-16,5]}}]}

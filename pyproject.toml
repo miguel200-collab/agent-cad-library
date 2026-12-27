@@ -33,6 +33,8 @@ dependencies = [
     "scikit-image>=0.26.0",
     "rtree>=1.4.1",
     "lxml>=6.2.1",
+    "jsonschema>=4.23.0",
+    "matplotlib>=3.9.0",
 ]
 
 [tool.uv]
@@ -44,6 +46,7 @@ Repository = "https://github.com/miguel200-collab/agent-cad-library"
 
 [project.scripts]
 agent-cad-library = "agent_cad_library.cli:main"
+point-change = "agent_cad_library.point_change.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_cad_library", "src/build123d_mcp"]

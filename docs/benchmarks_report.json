@@ -1,0 +1,15 @@
+{
+  "note": "Median of 5 cold runs at 81920 and 1310720 faces. One cold run at 1954400 faces. See docs/benchmarks.md.",
+  "cache": "fresh cache directory and clear_cache before each timed call",
+  "op_wall_times": [
+    {"triangles": 81920, "op": "fillet_region", "wall_s": 1.071, "share": 0.828, "runs": 5},
+    {"triangles": 81920, "op": "local_offset", "wall_s": 1.028, "share": 0.829, "runs": 5},
+    {"triangles": 81920, "op": "blend_smooth", "wall_s": 0.222, "share": 0.172, "runs": 5},
+    {"triangles": 1310720, "op": "fillet_region", "wall_s": 11.025, "share": 0.816, "runs": 5},
+    {"triangles": 1310720, "op": "local_offset", "wall_s": 10.947, "share": 0.830, "runs": 5},
+    {"triangles": 1310720, "op": "blend_smooth", "wall_s": 4.269, "share": 0.063, "runs": 5},
+    {"triangles": 1954400, "op": "fillet_region", "wall_s": 1376.070, "share": 0.989, "runs": 1},
+    {"triangles": 1954400, "op": "local_offset", "wall_s": 1258.092, "share": 0.993, "runs": 1},
+    {"triangles": 1954400, "op": "blend_smooth", "wall_s": 14.355, "share": 0.176, "runs": 1}
+  ]
+}
