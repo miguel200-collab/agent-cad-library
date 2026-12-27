@@ -15,7 +15,11 @@ from pathlib import Path
 
 import numpy as np
 
-from agent_cad_library.point_change.mesh_geom import body_count_welded, is_watertight_welded, weld_mesh
+from agent_cad_library.point_change.mesh_geom import (
+    body_count_welded,
+    is_watertight_welded,
+    weld_mesh,
+)
 from agent_cad_library.point_change.mesh_io import (
     mesh_to_canonical,
     pack_stl_binary,

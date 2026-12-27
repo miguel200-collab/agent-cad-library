@@ -6,7 +6,6 @@ import manifold3d as mf
 import numpy as np
 import trimesh
 
-from agent_cad_library.point_change.boolean_hybrid import restore_outside
 from agent_cad_library.point_change.manifold_util import from_manifold, to_manifold
 from agent_cad_library.point_change.mesh_geom import weld_mesh
 from agent_cad_library.point_change.selection import SelectionSpec, triangle_mask

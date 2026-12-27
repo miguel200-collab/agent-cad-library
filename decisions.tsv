@@ -32,3 +32,10 @@ ceiling_restore	leave the restore loops and keep the manifold fillet	a cold 8192
 acceptance_rerun	rerun the five private cases after the cavity fix	all five passed; IoU stayed at or above 0.974
 before_timing	time bdc1578 vertex ops on the current spheres	one run each; the old path moves vertices and does not rebuild a solidlocal_kernel	run manifold on the clipped patch and copy strict-outside faces by index	whole-mesh restore spent 12.059s of a 13.207s fillet; the local path keeps the 81920-face engine tests passing
 seam_imprint	split kernel edges for seam vertices that manifold dropped	357 seam misses at 1.31M still lie on kernel edges, and insert_point took about 4s
+island_seed	seed kernel faces that lie on an editable island the selection centroid misses	the ring bottom faces hit the band, stay outside the box, and the seam surrounds them
+z_seed_surface	keep a z-range seed only when it lies near the editable patch	a height test also seeds the closing cap, and the flood then keeps that cap
+boolean_fallback	if local stitch cannot keep the seam, restore the whole-mesh boolean	private thick arms and smooth neck move the seam off the kernel surface
+acceptance_cli	run_all.py --fixtures DIR prints IoU, Hausdorff, and volume	a third party needs one command and a documented params.json
+acceptance_zip	write private requests to the cloud artifact and do not commit them	the coordinates and tool paths come from the CC BY-NC opener meshes
+example_refs	commit generated references and check them in CI	the public examples have to run on the committed generated meshes
+private_guard	fail when git tracks a private-fixtures path	the old scan skipped that directory

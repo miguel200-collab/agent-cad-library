@@ -27,6 +27,8 @@ jobs:
         run: uv run ruff check .
       - name: Pytest
         run: uv run pytest tests/ -q --tb=short
+      - name: Public examples
+        run: uv run pytest tests/test_examples.py -q --tb=short
       - name: Schema token budget
         run: |
           count=$(uv run python scripts/measure_schema_tokens.py 2>/dev/null | head -1)
