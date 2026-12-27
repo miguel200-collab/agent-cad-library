@@ -9,9 +9,13 @@ import trimesh
 
 from agent_cad_library.point_change.ops.add_ring import op_add_ring
 from agent_cad_library.point_change.ops.blend_smooth import op_blend_smooth
+from agent_cad_library.point_change.ops.boolean_op import op_boolean
+from agent_cad_library.point_change.ops.clip_op import op_clip
 from agent_cad_library.point_change.ops.cut_slab import op_cut_slab
+from agent_cad_library.point_change.ops.extrude_op import op_extrude
 from agent_cad_library.point_change.ops.fillet_region import op_fillet_region
 from agent_cad_library.point_change.ops.local_offset import op_local_offset
+from agent_cad_library.point_change.ops.loft_op import op_loft
 from agent_cad_library.point_change.ops.mirror_op import op_mirror
 from agent_cad_library.point_change.selection import SelectionSpec
 
@@ -24,6 +28,10 @@ OP_REGISTRY: dict[str, OpFn] = {
     "add_ring": op_add_ring,
     "fillet_region": op_fillet_region,
     "mirror": op_mirror,
+    "loft": op_loft,
+    "extrude": op_extrude,
+    "boolean": op_boolean,
+    "clip": op_clip,
 }
 
 

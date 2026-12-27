@@ -12,6 +12,7 @@ from agent_cad_library.point_change.change_request import (
     validate_change_request,
 )
 from agent_cad_library.point_change.checks import report_compact, run_checks, write_report_json
+from agent_cad_library.point_change.mesh_geom import triangle_soup, weld_mesh
 from agent_cad_library.point_change.mesh_io import (
     align_to_bed,
     file_sha256,
@@ -23,12 +24,20 @@ from agent_cad_library.point_change.mesh_io import (
 from agent_cad_library.point_change.ops.registry import run_op
 from agent_cad_library.point_change.preview import write_ghost_preview
 from agent_cad_library.point_change.selection import SelectionSpec
-from agent_cad_library.point_change.unchanged import (
-    prove_rigid_region,
-    prove_unchanged_byte_identity,
-    prove_unchanged_strict,
-)
+from agent_cad_library.point_change.unchanged import prove_unchanged_region
 from agent_cad_library.point_change.variants import VariantStore
+
+
+def _steps(change: dict[str, Any]) -> list[dict[str, Any]]:
+    if change.get("ops"):
+        return list(change["ops"])
+    return [
+        {
+            "op": change["op"],
+            "params": change.get("params", {}),
+            "selection": change.get("selection", {}),
+        }
+    ]
 
 
 def apply_change(
@@ -46,54 +55,77 @@ def apply_change(
     src_hash = file_sha256(mesh_path)
     change = normalize_change_request(change, source_hash=src_hash)
     validate_change_request(change)
+    declared = change.get("source_file_sha256")
+    if declared and declared != src_hash:
+        raise ValueError(
+            f"source_file_sha256 mismatch: request has {declared}, file is {src_hash}"
+        )
 
     before = load_mesh(mesh_path, process=False)
-    sel = SelectionSpec.from_dict(change.get("selection")).ensure_resolved()
-    after, op_meta = run_op(change["op"], before, change.get("params", {}), sel)
-    if align_bed:
-        after = align_to_bed(after)
+    source_soup = before.metadata.get("source_triangles")
+    if source_soup is None:
+        source_soup = triangle_soup(before)
 
-    vb, fb = mesh_to_canonical(before)
-    va, fa = mesh_to_canonical(after)
+    current = before
+    step_meta: list[dict[str, Any]] = []
+    step_proofs: list[dict[str, Any]] = []
+    last_sel = SelectionSpec.from_dict(change.get("selection")).ensure_resolved()
+    step_input_soup = source_soup
+    for step in _steps(change):
+        sel = SelectionSpec.from_dict(step.get("selection", change.get("selection"))).ensure_resolved()
+        last_sel = sel
+        current, meta = run_op(step["op"], current, step.get("params", {}), sel)
+        current = weld_mesh(current)
+        proof = prove_unchanged_region(
+            step_input_soup,
+            triangle_soup(current),
+            sel,
+            rigid_regions=meta.get("rigid_regions", []),
+        )
+        step_proofs.append(proof)
+        step_meta.append({"op": step["op"], "meta": meta, "unchanged": proof})
+        step_input_soup = triangle_soup(current)
+
+    after_edit = weld_mesh(current)
+    # Each step proves against its own input. The report keeps the last proof and the step list.
+    unchanged = dict(step_proofs[-1])
+    unchanged["steps"] = step_proofs
+    unchanged["passed"] = all(p.get("passed") for p in step_proofs)
+    rigid_regions = []
+    for item in step_meta:
+        rigid_regions.extend(item["meta"].get("rigid_regions", []))
     rigid = None
-    exclude_mask = None
-    rigid_parts: list[dict] = []
-
-    from agent_cad_library.point_change.selection import triangle_mask
-
-    for reg in op_meta.get("rigid_regions", []):
-        rsel = SelectionSpec.from_dict(reg.get("selection"))
-        T = np.array(reg["transform_4x4"], dtype=np.float64)
-        rigid_parts.append(prove_rigid_region(vb, fb, va, fa, rsel, T))
-        inside = triangle_mask(vb, fb, rsel, mode="inside")
-        exclude_mask = inside if exclude_mask is None else (exclude_mask | inside)
-
-    if rigid_parts:
+    if rigid_regions:
         rigid = {
-            "passed": all(p.get("passed") for p in rigid_parts),
-            "regions": rigid_parts,
+            "passed": all(r.get("passed") for r in unchanged.get("rigid_regions", [])),
+            "regions": unchanged.get("rigid_regions", []),
         }
 
-    if op_meta.get("in_place"):
-        unchanged = prove_unchanged_byte_identity(vb, fb, va, fa, sel)
-    else:
-        unchanged = prove_unchanged_strict(vb, fb, va, fa, sel, exclude_faces=exclude_mask)
+    export_mesh = after_edit
+    export_transform = np.eye(4)
+    if align_bed:
+        mn = export_mesh.bounds[0].copy()
+        export_mesh = align_to_bed(export_mesh)
+        export_transform[:3, 3] = -mn
 
-    report = run_checks(before, after, sel, unchanged=unchanged, rigid=rigid)
-    report["op"] = change["op"]
+    report = run_checks(before, after_edit, last_sel, unchanged=unchanged, rigid=rigid)
+    report["op"] = change.get("op")
+    report["ops"] = [s["op"] for s in _steps(change)]
     report["params"] = change.get("params", {})
     report["source_file_sha256"] = src_hash
     report["note"] = change.get("note")
+    report["export_transform_4x4"] = export_transform.tolist()
+    report["step_meta"] = step_meta
 
     stl_path = output_dir / "out.stl"
     threemf_path = output_dir / "out.3mf"
     report_path = output_dir / "report.json"
     preview_path = output_dir / "preview.png"
-    v, f = mesh_to_canonical(after)
+    v, f = mesh_to_canonical(export_mesh)
     write_stl_deterministic(v, f, stl_path)
     write_3mf_deterministic(v, f, threemf_path)
     write_report_json(report, str(report_path))
-    write_ghost_preview(before, after, preview_path)
+    write_ghost_preview(before, export_mesh, preview_path)
 
     result = {
         "stl": str(stl_path),

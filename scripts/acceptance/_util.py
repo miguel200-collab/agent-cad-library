@@ -18,7 +18,7 @@ def compare_case(
     iou_min: float,
 ) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    res = apply_change(input_stl, change, out_dir, align_bed=False)
+    res = apply_change(input_stl, change, out_dir, align_bed=True)
     got = trimesh.load(res["stl"], force="mesh")
     ref = trimesh.load(reference_stl, force="mesh")
     iou = voxel_iou(got, ref, pitch=0.4)

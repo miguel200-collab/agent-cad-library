@@ -22,7 +22,6 @@ class SelectionSpec:
     plane: dict[str, Any] | None = None
     z_range: tuple[float, float] | None = None
     transition_band_mm: float = 0.5
-    # Future viewer PR: resolve (part, card_hash) to face_ids via cached part card JSON.
     part_name: str | None = None
     part_card_hash: str | None = None
 
@@ -55,7 +54,6 @@ class SelectionSpec:
         )
 
     def ensure_resolved(self) -> SelectionSpec:
-        """Reject unresolved part-card selections until the viewer/part-card PR lands."""
         if self.part_name and not self.face_ids:
             raise PartCardSelectionError(
                 f"Selection references part '{self.part_name}' "
@@ -64,6 +62,15 @@ class SelectionSpec:
                 "resolve part to face_ids before apply."
             )
         return self
+
+    def is_empty(self) -> bool:
+        return not (
+            self.face_ids
+            or self.axis_aligned_box is not None
+            or self.oriented_box is not None
+            or self.plane is not None
+            or self.z_range is not None
+        )
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"transition_band_mm": self.transition_band_mm}
@@ -85,21 +92,49 @@ class SelectionSpec:
         return out
 
 
-def _vertex_outside_mask(vertices: np.ndarray, sel: SelectionSpec, *, band: float) -> np.ndarray:
-    """Vertices farther than band from the selection interior."""
-    v = vertices
-    inside_v = np.zeros(len(v), dtype=bool)
+def _oriented_axes(box: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    center = np.asarray(box.get("center", [0.0, 0.0, 0.0]), dtype=np.float64)
+    half = np.asarray(box.get("half_extents", box.get("extents", [1.0, 1.0, 1.0])), dtype=np.float64)
+    if "axes" in box:
+        axes = np.asarray(box["axes"], dtype=np.float64)
+    else:
+        axes = np.eye(3, dtype=np.float64)
+    if axes.shape != (3, 3):
+        raise ValueError("oriented_box.axes must be a 3x3 matrix")
+    return center, axes, half
+
+
+def vertex_inside_mask(vertices: np.ndarray, sel: SelectionSpec, *, band: float = 0.0) -> np.ndarray:
+    """True when a vertex lies inside the selection expanded by band."""
+    v = np.asarray(vertices, dtype=np.float64)
+    if sel.is_empty():
+        return np.ones(len(v), dtype=bool)
+    inside = np.zeros(len(v), dtype=bool)
     if sel.z_range is not None:
         z0, z1 = sel.z_range
         if z0 > z1:
             z0, z1 = z1, z0
-        inside_v |= (v[:, 2] >= z0 - band) & (v[:, 2] <= z1 + band)
+        inside |= (v[:, 2] >= z0 - band) & (v[:, 2] <= z1 + band)
     if sel.axis_aligned_box is not None:
         mn, mx = sel.axis_aligned_box
-        mn_a = np.array(mn, dtype=np.float64) - band
-        mx_a = np.array(mx, dtype=np.float64) + band
-        inside_v |= np.all(v >= mn_a, axis=1) & np.all(v <= mx_a, axis=1)
-    return ~inside_v
+        mn_a = np.asarray(mn, dtype=np.float64) - band
+        mx_a = np.asarray(mx, dtype=np.float64) + band
+        inside |= np.all(v >= mn_a, axis=1) & np.all(v <= mx_a, axis=1)
+    if sel.oriented_box is not None:
+        center, axes, half = _oriented_axes(sel.oriented_box)
+        local = (v - center) @ axes.T
+        inside |= np.all(np.abs(local) <= (half + band), axis=1)
+    if sel.plane is not None:
+        n = np.asarray(sel.plane["normal"], dtype=np.float64)
+        n = n / max(float(np.linalg.norm(n)), 1e-12)
+        d = float(sel.plane.get("offset", 0.0))
+        side = sel.plane.get("side", "positive")
+        signed = v @ n - d
+        if side == "negative":
+            inside |= signed <= band
+        else:
+            inside |= signed >= -band
+    return inside
 
 
 def triangle_mask(
@@ -109,87 +144,77 @@ def triangle_mask(
     *,
     mode: Literal["inside", "outside", "outside_strict"] = "inside",
 ) -> np.ndarray:
-    """Boolean mask over faces. outside_strict excludes transition band from inside."""
-
-    cent = triangle_centroids(vertices, faces)
-    inside = np.zeros(len(faces), dtype=bool)
+    """Boolean mask over faces using real triangle geometry, not centroids."""
+    v = np.asarray(vertices, dtype=np.float64)
+    f = np.asarray(faces, dtype=np.int64)
+    n = len(f)
+    inside = np.zeros(n, dtype=bool)
 
     if sel.face_ids:
-        fid_set = set(sel.face_ids)
-        for i, f in enumerate(faces):
-            if int(f[0]) in fid_set or int(i) in fid_set:
-                inside[i] = True
+        fid_set = {int(i) for i in sel.face_ids}
+        inside |= np.array([i in fid_set for i in range(n)], dtype=bool)
 
-    if sel.axis_aligned_box is not None:
-        mn, mx = sel.axis_aligned_box
-        in_box = np.all(cent >= np.array(mn), axis=1) & np.all(cent <= np.array(mx), axis=1)
-        inside |= in_box
-
-    if sel.z_range is not None:
-        z0, z1 = sel.z_range
-        if z0 > z1:
-            z0, z1 = z1, z0
-        inside |= (cent[:, 2] >= z0) & (cent[:, 2] <= z1)
-
-    if sel.plane is not None:
-        n = np.array(sel.plane["normal"], dtype=np.float64)
-        n = n / max(np.linalg.norm(n), 1e-12)
-        d = float(sel.plane.get("offset", 0.0))
-        side = sel.plane.get("side", "positive")
-        signed = cent @ n - d
-        if side == "negative":
-            inside |= signed <= 0
-        else:
-            inside |= signed >= 0
+    if sel.is_empty() and not sel.face_ids:
+        inside[:] = True
+    elif not sel.is_empty():
+        inside |= _triangles_hit_selection(v, f, sel, band=0.0)
 
     if mode == "inside":
         return inside
+    if mode == "outside":
+        return ~inside
 
+    if sel.is_empty() and not sel.face_ids:
+        return np.zeros(n, dtype=bool)
     band = float(sel.transition_band_mm)
-    if mode == "outside_strict":
-        dist_outside = _distance_outside_selection(cent, sel, inside)
-        return (~inside) & (dist_outside > band)
-    return ~inside
+    strict = ~(inside | _triangles_hit_selection(v, f, sel, band=band))
+    if sel.face_ids:
+        selected_verts = np.zeros(len(v), dtype=bool)
+        if inside.any():
+            selected_verts[f[inside].ravel()] = True
+        strict &= ~selected_verts[f].any(axis=1)
+    return strict
 
 
-def triangle_centroids(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    tri = vertices[faces]
-    return tri.mean(axis=1)
-
-
-def _distance_outside_selection(
-    centroids: np.ndarray, sel: SelectionSpec, inside: np.ndarray
+def _triangles_hit_selection(
+    vertices: np.ndarray, faces: np.ndarray, sel: SelectionSpec, *, band: float
 ) -> np.ndarray:
-    """Per-face distance to the selection boundary (0 if inside)."""
-    d = np.zeros(len(centroids), dtype=np.float64)
-    if sel.axis_aligned_box is not None:
-        mn, mx = sel.axis_aligned_box
-        mn_a = np.array(mn, dtype=np.float64)
-        mx_a = np.array(mx, dtype=np.float64)
-        below = np.maximum(mn_a - centroids, 0)
-        above = np.maximum(centroids - mx_a, 0)
-        box_d = np.linalg.norm(below + above, axis=1)
-        d = np.maximum(d, box_d)
+    tri = vertices[faces]
+    hit = np.zeros(len(faces), dtype=bool)
     if sel.z_range is not None:
         z0, z1 = sel.z_range
         if z0 > z1:
             z0, z1 = z1, z0
-        zd = np.maximum(z0 - centroids[:, 2], 0) + np.maximum(centroids[:, 2] - z1, 0)
-        d = np.maximum(d, zd)
-    d[inside] = 0.0
-    return d
-
-
-def selection_volume_bounds(sel: SelectionSpec, mesh_bounds: np.ndarray) -> np.ndarray:
-    """Axis-aligned bounds covering the selection (for rigid-region checks)."""
-    mn = mesh_bounds[0].copy()
-    mx = mesh_bounds[1].copy()
+        hit |= (tri[:, :, 2].max(axis=1) >= z0 - band) & (tri[:, :, 2].min(axis=1) <= z1 + band)
     if sel.axis_aligned_box is not None:
-        bmn, bmx = sel.axis_aligned_box
-        mn = np.minimum(mn, bmn)
-        mx = np.maximum(mx, bmx)
-    if sel.z_range is not None:
-        z0, z1 = sel.z_range
-        mn[2] = min(mn[2], z0, z1)
-        mx[2] = max(mx[2], z0, z1)
-    return np.vstack([mn, mx])
+        mn = np.asarray(sel.axis_aligned_box[0], dtype=np.float64) - band
+        mx = np.asarray(sel.axis_aligned_box[1], dtype=np.float64) + band
+        hit |= np.all(tri.max(axis=1) >= mn, axis=1) & np.all(tri.min(axis=1) <= mx, axis=1)
+    if sel.oriented_box is not None:
+        center, axes, half = _oriented_axes(sel.oriented_box)
+        local = (tri - center) @ axes.T
+        hit |= np.all(local.max(axis=1) >= -(half + band), axis=1) & np.all(
+            local.min(axis=1) <= (half + band), axis=1
+        )
+    if sel.plane is not None:
+        nrm = np.asarray(sel.plane["normal"], dtype=np.float64)
+        nrm = nrm / max(float(np.linalg.norm(nrm)), 1e-12)
+        d = float(sel.plane.get("offset", 0.0))
+        signed = tri @ nrm - d
+        if sel.plane.get("side", "positive") == "negative":
+            hit |= signed.min(axis=1) <= band
+        else:
+            hit |= signed.max(axis=1) >= -band
+    return hit
+
+
+def triangle_centroids(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    tri = np.asarray(vertices)[np.asarray(faces)]
+    return tri.mean(axis=1)
+
+
+def selection_covers_mesh(sel: SelectionSpec, vertices: np.ndarray, faces: np.ndarray) -> bool:
+    if sel.is_empty() and not sel.face_ids:
+        return True
+    strict = triangle_mask(vertices, faces, sel, mode="outside_strict")
+    return not bool(strict.any())

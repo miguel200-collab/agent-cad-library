@@ -34,5 +34,11 @@ def load_change_request(path: str | Path) -> dict[str, Any]:
 def normalize_change_request(doc: dict[str, Any], *, source_hash: str) -> dict[str, Any]:
     out = dict(doc)
     out.setdefault("schema_version", SCHEMA_VERSION)
-    out.setdefault("source_file_sha256", source_hash)
+    # Keep a caller-supplied hash so apply can verify it. Fill only when absent.
+    if "source_file_sha256" not in out:
+        out["source_file_sha256"] = source_hash
+    if "ops" in out and "op" not in out:
+        out["op"] = "compose"
+        out.setdefault("params", {})
+        out.setdefault("selection", {})
     return out
