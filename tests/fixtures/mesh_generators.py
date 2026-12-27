@@ -48,13 +48,18 @@ def subdivided_sphere(tri_target: int) -> trimesh.Trimesh:
     return m
 
 
-def subdivided_sphere_near(tri_target: int, *, max_over: float = 1.08) -> trimesh.Trimesh:
-    """Subdivide until face count is within max_over of tri_target."""
+def subdivided_sphere_near(tri_target: int, *, tolerance: float = 0.10) -> trimesh.Trimesh:
+    """Uniform subdivisions; quadric-decimate when the next subdiv overshoots the target budget."""
     m = trimesh.creation.icosphere(subdivisions=2, radius=10.0)
     while len(m.faces) < tri_target:
-        m = m.subdivide()
-        if len(m.faces) >= tri_target and len(m.faces) <= tri_target * max_over:
-            break
-        if len(m.faces) > tri_target * max_over:
-            break
+        nxt = m.subdivide()
+        if len(nxt.faces) > tri_target * (1 + tolerance):
+            import fast_simplification as fs
+
+            tgt = int(tri_target)
+            v_out, f_out = fs.simplify(nxt.vertices, nxt.faces, target_count=tgt)
+            return trimesh.Trimesh(vertices=v_out, faces=f_out, process=False)
+        m = nxt
+        if abs(len(m.faces) - tri_target) / tri_target <= tolerance:
+            return m
     return m

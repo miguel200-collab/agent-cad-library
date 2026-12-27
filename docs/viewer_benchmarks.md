@@ -1,6 +1,6 @@
 # Point-change viewer benchmarks
 
-Procedural icosphere meshes only. Build the viewer, then run:
+Procedural icosphere meshes only (no third-party STLs). **Software-rendered** headless Chromium on Linux CI hardware; GPU timings on Miguel's Mac are still manual.
 
 ```bash
 cd viewer && npm ci && npm run build
@@ -10,35 +10,41 @@ uv run python scripts/run_viewer_benchmarks.py
 uv run python scripts/viewer_parse_microbench.py
 ```
 
-CI uses `--quick` (skips 5.24M). GPU timings on your Mac may differ from headless Chromium on Linux.
+CI uses `--quick` (skips 5.24M).
 
-## End-to-end viewer stages (headless Chromium)
+## End-to-end viewer stages (software rendering)
 
-Labels use **actual** triangle counts. Rows marked `~2M` target about two million triangles (not the old 5.24M row mislabeled as 2M).
+`nav_until_ready_ms` is browser goto until `__viewerReady`. Split timings from `window.__profile` after mesh load: **fetch**, **parse**, **bvh_ms**, **gpu_upload_ms** (mesh colors + scene attach, not BVH), **first_frame_ms**.
 
-| Label | Actual tris | Nav until ready (ms) | Fetch | Parse | BVH | GPU upload | First frame | Sel. compute | Sel. highlight | Sel. visible | Hover pick | Orbit frame (median) |
-|-------|-------------|----------------------|-------|-------|-----|------------|-------------|--------------|----------------|--------------|------------|----------------------|
-| 20k | 20,480 | see JSON | | | | | | | | | | |
-| 327k | 327,680 | | | | | | | | | | | |
-| ~2M | ~2,097,152 | | | | | | | | | | | |
-| 5.24M | 5,242,880 | | | | | | | | | | | |
+| Label | Actual tris | Nav ready (ms) | Fetch | Parse | BVH | GPU upload | First frame | Sel. compute | Sel. highlight | Sel. visible | Hover | Orbit (med) |
+|-------|-------------|----------------|-------|-------|-----|------------|-------------|--------------|----------------|--------------|-------|-------------|
+| 20k | 20,480 | 697 | 55 | 0.1 | 44 | 7 | 41 | 0 | 0 | 0 | 0.3 | 52 |
+| 327k | 327,680 | 3513 | 672 | 0.1 | 159 | 52 | 114 | 216 | 6 | 20 | 0.9 | 444 |
+| ~2M | 2,000,000 | 16324 | 3563 | 0 | 1289 | 346 | 979 | 820 | 17 | 41 | 1.2 | 3397 |
+| 5.24M | 5,242,880 | 69295 | 8062 | 0.1 | 4090 | 906 | 2131 | 1655 | 40 | 92 | 1.7 | 5885 |
 
-Full numbers: `docs/viewer_benchmarks_report.json` (refreshed by the benchmark script).
+Source: `docs/viewer_benchmarks_report.json`.
 
-Orbit uses **camera rotation** (`rotateLeft`), not wheel zoom.
+Verifier reference (~1,999,072 tris, software render): fetch 1532 ms, BVH 642 ms, upload 941 ms, first frame 286 ms. Same buckets; absolute numbers vary by host.
 
-Verifier reference on software rendering (no discrete GPU): 20k load 211 ms, selection visible 139 ms, frame 16.7 ms; 327k 1.2 s / 2.0 s / 92 ms; ~2M 7.2 s / 11.0 s / 574 ms; 5.24M 19.2 s / 27.1 s / 1.37 s. Hover pick ~0.2 ms. Box-select **compute** ~155 ms at 2M; most of "selection visible" was highlight upload (addressed with diff-only vertex color updates).
+Orbit uses camera `__orbitStep` rotation, not wheel zoom.
 
-## Floor microbenchmarks (Python, same machine class)
+## Floor microbenchmarks (Python)
 
-`scripts/viewer_parse_microbench.py` isolates STL read + canonical pack and PCM unpack (no browser):
+`scripts/viewer_parse_microbench.py` (STL read + canonicalize + PCM pack):
 
-| Label | STL bytes | PCM bytes | STL to PCM (ms) | PCM unpack (ms) |
-|-------|-----------|-----------|-----------------|-----------------|
-| 20k | ~1 MB | ~0.98 MB | ~27 | ~0.03 |
-| 327k | ~16 MB | ~15 MB | ~378 | ~0.03 |
-| 2M-near | ~262 MB | ~252 MB | ~8008 | ~0.04 |
+| Label | Actual tris | STL→PCM (ms) |
+|-------|-------------|--------------|
+| 20k | 20,480 | ~27 |
+| 327k | 327,680 | ~378 |
+| ~2M | ~2,000,000 | see script output |
 
-At multi-million triangles, **STL parse + canonicalize** is a hard floor before the browser runs. **GPU buffer upload** scales with PCM bytes; **BVH build** scales O(n log n). **Hover** stays BVH-limited (sub-ms). **Box select** above 50k triangles uses a GPU id buffer (cost ~ pick pixels + one draw). **Selection highlight** updates only changed faces after diffing the mask.
+`~2M` meshes use `fast-simplification` decimation when uniform subdiv overshoots.
 
-Further gains without breaking face-id stability would need streamed LOD or wasm parse, deferred to a later PR.
+## Ceilings
+
+- **Parse/fetch (Python + HTTP):** scales with STL/PCM bytes (microbench).
+- **BVH + GPU upload + first frame:** reported separately in the table above.
+- **Box select:** GPU id-buffer when front-facing on; CPU frustum when off (occluded faces).
+- **Selection highlight:** diff-only vertex colors (milliseconds at 2M in table).
+- **Hover:** BVH raycast sub-ms.

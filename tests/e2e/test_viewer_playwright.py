@@ -156,5 +156,5 @@ def test_front_facing_gpu_toggle_changes_count(viewer_url):
         _box_select(page, b, margin=0.25)
         n_all = int(page.locator('[data-testid="sel-count"]').inner_text())
         browser.close()
-    assert n_all >= n_front
+    assert n_all > n_front
     assert n_front > 0

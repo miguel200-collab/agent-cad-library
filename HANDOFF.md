@@ -55,7 +55,7 @@ The browser loads STL/3MF through the same canonical face ids as the engine. Exp
 uv run point-change apply model.stl change_request.json -o /tmp/out
 ```
 
-Benchmarks: `uv run python scripts/run_viewer_benchmarks.py` (see `docs/viewer_benchmarks.md`).
+Benchmarks: `uv run python scripts/run_viewer_benchmarks.py` plus `scripts/viewer_parse_microbench.py` (see `docs/viewer_benchmarks.md`). Report JSON includes per-stage timings (fetch, parse, BVH, GPU upload, selection highlight). Screenshots live under `docs/viewer/`. Session downloads use opaque tokens (not job paths); `switch_variant` returns 404 JSON for unknown ids.
 
 **Next PR (part cards):** cached **part card** JSON per mesh (named regions such as `left_arm` / `tape_pad`). The v1 selection object already allows optional `part` and `card_hash`; `SelectionSpec.ensure_resolved()` will expand those to `face_ids` at apply time without breaking box or face-id requests.
 

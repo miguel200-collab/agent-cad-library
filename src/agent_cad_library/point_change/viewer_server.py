@@ -187,7 +187,10 @@ def make_handler(state: ViewerState):  # noqa: C901
                 if not state.variant_store or not vid:
                     self.send_error(HTTPStatus.BAD_REQUEST)
                     return
-                rec = state.variant_store.get_variant(vid)
+                try:
+                    rec = state.variant_store.get_variant(vid)
+                except KeyError:
+                    return _send_json(self, {"error": "variant not found"}, status=404)
                 stl = rec["outputs"].get("stl")
                 if stl and Path(stl).is_file():
                     with state._lock:

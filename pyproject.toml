@@ -64,6 +64,7 @@ dev = [
     "tiktoken",
     "trimesh",
     "playwright>=1.49",
+    "fast-simplification>=0.1.0",
 ]
 
 [tool.pytest.ini_options]

@@ -267,8 +267,12 @@ function ensureBoxWorker() {
 
 function facesInScreenBoxAsync(x0, y0, x1, y1, frontOnly) {
   const gpuMin = window.__gpuBoxThreshold ?? 50_000;
-  if (faceCount > gpuMin) {
-    return Promise.resolve(gpuFacesInScreenBox(x0, y0, x1, y1, frontOnly));
+  // GPU id buffer keeps nearest surface only; occluded/back faces need CPU frustum path.
+  if (faceCount > gpuMin && frontOnly) {
+    return Promise.resolve(gpuFacesInScreenBox(x0, y0, x1, y1, true));
+  }
+  if (faceCount > gpuMin && !frontOnly) {
+    return Promise.resolve(facesInScreenBox(x0, y0, x1, y1, false));
   }
   const rect = canvas.getBoundingClientRect();
   const minX = Math.min(x0, x1);
@@ -667,9 +671,8 @@ function loadMeshBuffer(buffer, profile = null) {
     mesh.material.dispose();
   }
   const prof = profile || {};
-  const tGeo = performance.now();
   const geo = buildGeometry(vertices, faces, prof);
-  prof.uploadMs = performance.now() - tGeo;
+  const tUpload = performance.now();
   const colors = new Float32Array(nf * 3 * 3);
   colors.fill(0.35);
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
@@ -685,6 +688,7 @@ function loadMeshBuffer(buffer, profile = null) {
   }
   idPickMesh = new THREE.Mesh(geo, idPickMaterial);
   idPickScene.add(idPickMesh);
+  if (prof) prof.gpuUploadMs = performance.now() - tUpload;
   if (faceCount > 500_000) {
     renderer.setPixelRatio(1);
   }
